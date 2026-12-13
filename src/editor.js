@@ -48,6 +48,22 @@ function sync(element, at, volume) {
   else if (element.paused && (!element.ended || at + .1 < element.duration)) void element.play().catch(() => {})
 }
 
+async function loadMoviePreview(clip, player) {
+  const status = document.createElement('p')
+  status.className = 'media-status'
+  status.textContent = 'Préparation de l’aperçu MOV…'
+  $('preview').append(status)
+  try {
+    const result = await window.editor.moviePreview(clip.id)
+    if (media !== player) return
+    if (result.error) throw new Error(result.error)
+    player.src = result.value
+    status.remove()
+  } catch {
+    if (media === player) status.textContent = 'Impossible de préparer l’aperçu de cette vidéo MOV.'
+  }
+}
+
 function preview() {
   const index = activeClip()
   const clip = clips[index]
@@ -63,8 +79,9 @@ function preview() {
         media.onloadedmetadata = preview
       } else media.alt = ''
       media.onerror = () => message('Impossible de lire ce média. Vérifie que le fichier est toujours accessible.', true)
-      media.src = clip.url
       $('preview').append(media)
+      if (clip.type === 'video/quicktime') void loadMoviePreview(clip, media)
+      else media.src = clip.url
     } else media = null
   }
   $('empty').hidden = !!clip

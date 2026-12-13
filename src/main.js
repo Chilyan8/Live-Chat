@@ -4,7 +4,7 @@ const fs = require('node:fs/promises')
 const { spawn } = require('node:child_process')
 const { Resolver } = require('node:dns/promises')
 const { WebSocket } = require('ws')
-const { address, AVATAR_MAX_LENGTH, FORMATS, PUBLIC_ROOM_FILE_LIMIT, normalize, normalizeProfile, POSITIONS } = require('./protocol')
+const { address, AVATAR_MAX_LENGTH, PUBLIC_ROOM_FILE_LIMIT, normalize, normalizeProfile, POSITIONS } = require('./protocol')
 const { startRelay } = require('./relay')
 const { connectDiscord } = require('./discord')
 const { sendMedia, sendRequest, sendLink, jsonPost } = require('./send')
@@ -15,6 +15,8 @@ const { validTikTokPost } = require('./tiktok')
 const { findPublicRoom } = require('./public-room')
 const { createTray } = require('./tray')
 const { createEditor, discardRender, localSource, mediaFilters, renderTemporary } = require('./editor-window')
+const { QUICKTIME, LOCAL_FORMATS } = require('./local-formats')
+const { inspectMedia } = require('./video-render')
 const tunnelDns = new Resolver({ timeout: 1500, tries: 1 })
 
 let panel, overlay, room, relay, tunnel, publicAddress, closeDiscord, selectedFile
@@ -58,7 +60,7 @@ function setAttachment(source, seconds) {
   selectedFile = source
   selectedAudio = null
   const attachment = source && {
-    name: path.basename(source.file), size: source.size, kind: FORMATS[source.type][0], seconds
+    name: path.basename(source.file), size: source.size, kind: LOCAL_FORMATS[source.type][0], seconds
   }
   panelSend('attachment', attachment)
   return attachment
@@ -404,7 +406,7 @@ handler('choose-file', async () => {
 handler('remove-file', () => setAttachment(null))
 handler('choose-soundtrack', async () => {
   const visual = selectedFile
-  if (sending || FORMATS[visual?.type]?.[0] !== 'image') throw new Error('Choisis une image ou un GIF.')
+  if (sending || visual?.kind !== 'image') throw new Error('Choisis une image ou un GIF.')
   const { canceled, filePaths } = await dialog.showOpenDialog(panel, {
     properties: ['openFile'], filters: mediaFilters(['audio'], 'Sons')
   })
@@ -436,7 +438,15 @@ handler('broadcast', async input => {
   let clip
   try {
     if (link) return await sendLink(current, mediaUrl(link).href, options)
-    if (selectedAudio) {
+    if (source?.type === QUICKTIME) {
+      const { signal } = current.abort
+      panelSend('movie-progress', 0)
+      const details = await inspectMedia(source, AbortSignal.any([signal, AbortSignal.timeout(15000)]))
+      if (!details.hasVideo || details.duration < .1) throw new Error('Impossible de lire la vidéo MOV.')
+      clip = await renderTemporary({
+        clips: [{ source: { ...source, hasAudio: details.hasAudio }, start: 0, seconds: Math.min(options.seconds, details.duration), volume: 100 }]
+      }, { signal, onProgress: progress => panelSend('movie-progress', progress) })
+    } else if (selectedAudio) {
       clip = await renderTemporary({
         clips: [{ source, start: 0, seconds: options.seconds, volume: 0 }],
         soundtrack: { source: selectedAudio, start: 0, offset: 0, volume: 100 }
@@ -628,13 +638,18 @@ else {
     dialog.showErrorBox('Live-Chat', error.message)
     app.quit()
   })
-  app.on('before-quit', () => {
+  app.on('before-quit', event => {
+    if (quitting) return
     quitting = true
     clearInterval(updateTimer)
     updateShutdown.abort()
     disconnect()
     stopHost()
-    editor.close()
+    const cleanup = editor.close()
+    if (cleanup) {
+      event.preventDefault()
+      void cleanup.finally(() => app.quit())
+    }
     void discardRender(selectedFile)
     if (tray && !tray.isDestroyed()) tray.destroy()
   })

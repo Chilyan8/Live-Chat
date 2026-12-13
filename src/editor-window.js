@@ -4,23 +4,25 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { pathToFileURL } = require('node:url')
-const { FORMATS, MAX_FILE, mediaType, validMedia } = require('./protocol')
-const { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, renderProject } = require('./video-render')
+const { MAX_FILE, validMedia } = require('./protocol')
+const { QUICKTIME, LOCAL_FORMATS, localMediaType } = require('./local-formats')
+const { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, makeMoviePreview, renderProject } = require('./video-render')
 const MAX_LIBRARY_ITEMS = 250
 const MAX_SOUNDS = 8
 
 function mediaFilters(kinds, name) {
-  const extensions = Object.values(FORMATS).filter(([kind]) => kinds.includes(kind)).flatMap(([, suffixes]) => suffixes)
+  const extensions = Object.values(LOCAL_FORMATS).filter(([kind]) => kinds.includes(kind)).flatMap(([, suffixes]) => suffixes)
   return [{ name, extensions }]
 }
 
 async function localSource(file, kinds) {
-  const type = mediaType(file)
-  if (!type || !kinds.includes(FORMATS[type][0])) throw new Error('Choisis un média compatible.')
+  const type = localMediaType(file)
+  const kind = LOCAL_FORMATS[type]?.[0]
+  if (!kinds.includes(kind)) throw new Error('Choisis un média compatible.')
   const stat = await fs.stat(file)
   if (!stat.isFile() || !stat.size) throw new Error('Choisis un média valide.')
   if (stat.size > MAX_FILE) throw new Error('Le fichier dépasse 2 Go.')
-  return { file, type, name: path.basename(file), size: stat.size }
+  return { file, type, kind, name: path.basename(file), size: stat.size }
 }
 
 function numeric(value, min, max) {
@@ -90,7 +92,10 @@ function discardRender(source) {
 
 function createEditor({ canOpen, onAttach }) {
   const library = new Map()
+  const moviePreviews = new Map()
   let window, operation, loadedLibrary, editingLibrary
+  let previewRoot, preparingPreview
+  const previewJobs = new Set()
   const libraryPath = () => path.join(app.getPath('userData'), 'editor-library.json')
   const list = () => [...library].map(([id, source]) => ({
     id, name: source.name, kind: source.kind, type: source.type, duration: source.duration, url: pathToFileURL(source.file).href
@@ -102,8 +107,8 @@ function createEditor({ canOpen, onAttach }) {
       if (!Array.isArray(entries)) return
       for (const [id, source] of entries.filter(Array.isArray).slice(0, MAX_LIBRARY_ITEMS)) {
         if (typeof id !== 'string' || typeof source?.file !== 'string' || !path.isAbsolute(source.file)) continue
-        const type = mediaType(source.file)
-        const kind = FORMATS[type]?.[0]
+        const type = localMediaType(source.file)
+        const kind = LOCAL_FORMATS[type]?.[0]
         if (kind) library.set(id, { ...source, type, kind, name: path.basename(source.file) })
       }
     })()
@@ -147,6 +152,34 @@ function createEditor({ canOpen, onAttach }) {
     await loadLibrary()
     return list()
   })
+  handler('movie-preview', async id => {
+    const source = library.get(id)
+    if (source?.type !== QUICKTIME) throw new Error('Vidéo MOV introuvable.')
+    if (moviePreviews.has(source)) return moviePreviews.get(source)
+    preparingPreview?.abort()
+    const controller = new AbortController()
+    preparingPreview = controller
+    previewRoot ??= fs.mkdtemp(path.join(app.getPath('temp'), 'live-chat-mov-'))
+    const task = (async () => {
+      const file = path.join(await previewRoot, randomUUID() + '.mp4')
+      try {
+        await makeMoviePreview(source, file, AbortSignal.any([controller.signal, AbortSignal.timeout(10 * 60_000)]))
+        return pathToFileURL(file).href
+      } catch (error) {
+        await fs.rm(file, { force: true }).catch(() => {})
+        throw error
+      }
+    })()
+    moviePreviews.set(source, task)
+    previewJobs.add(task)
+    try { return await task } catch (error) {
+      moviePreviews.delete(source)
+      throw error
+    } finally {
+      previewJobs.delete(task)
+      if (preparingPreview === controller) preparingPreview = undefined
+    }
+  })
   handler('import', () => editLibrary(async () => {
     const kinds = ['video', 'image', 'audio']
     const { canceled, filePaths } = await dialog.showOpenDialog(window, {
@@ -164,7 +197,6 @@ function createEditor({ canOpen, onAttach }) {
       if (!existing && next.size >= MAX_LIBRARY_ITEMS) { skipped++; continue }
       try {
         const source = await localSource(file, kinds)
-        source.kind = FORMATS[source.type][0]
         if (source.kind !== 'image') {
           Object.assign(source, await inspectMedia(source, AbortSignal.timeout(15000)))
           if (source.duration < .1 || !(source.kind === 'audio' ? source.hasAudio : source.hasVideo)) {
@@ -254,7 +286,12 @@ function createEditor({ canOpen, onAttach }) {
     },
     close() {
       operation?.abort()
+      preparingPreview?.abort()
       window?.destroy()
+      if (previewRoot) {
+        return Promise.allSettled([...previewJobs]).then(() => previewRoot)
+          .then(cwd => discardRender({ cwd })).catch(() => {})
+      }
     }
   }
 }

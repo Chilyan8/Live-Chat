@@ -18,9 +18,9 @@ const FORMATS = {
   'audio/mp4': ['audio', ['m4a']]
 }
 
-function mediaType(name) {
+function mediaType(name, formats = FORMATS) {
   const extension = name.toLowerCase().split('.').pop()
-  return Object.keys(FORMATS).find(type => FORMATS[type][1].includes(extension))
+  return Object.keys(formats).find(type => formats[type][1].includes(extension))
 }
 
 function validMedia(type, data) {

@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('editor', {
   library: () => ipcRenderer.invoke('editor-library'),
+  moviePreview: id => ipcRenderer.invoke('editor-movie-preview', id),
   import: () => ipcRenderer.invoke('editor-import'),
   remove: id => ipcRenderer.invoke('editor-remove', id),
   render: (project, mode) => ipcRenderer.invoke('editor-render', project, mode),

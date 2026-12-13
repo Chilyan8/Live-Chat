@@ -242,6 +242,9 @@ window.desktop.on('attachment', showAttachment)
 window.desktop.on('mix-progress', value => {
   if (sending) notice('Préparation de l’image et du son… ' + value + ' %')
 })
+window.desktop.on('movie-progress', value => {
+  if (sending) notice('Conversion de la vidéo MOV… ' + value + ' %')
+})
 window.desktop.on('notice', message => notice(message, true))
 window.desktop.on('tiktok-fallback', available => { $('open-tiktok').hidden = !available })
 window.desktop.on('discord-status', message => { $('discord-status').textContent = message })

@@ -1,12 +1,13 @@
 const { spawn } = require('node:child_process')
 const fs = require('node:fs/promises')
 const path = require('node:path')
+const { QUICKTIME } = require('./local-formats')
 
 const ASPECTS = { wide: [1280, 720], tall: [720, 1280], square: [720, 720] }
 const MAX_PROJECT_SECONDS = 180
 const MAX_CLIPS = 12
 const DEMUXERS = {
-  'video/mp4': 'mov', 'video/webm': 'matroska',
+  'video/mp4': 'mov', [QUICKTIME]: 'mov', 'video/webm': 'matroska',
   'image/gif': 'gif', 'image/png': 'image2', 'image/jpeg': 'image2', 'image/webp': 'image2',
   'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/ogg': 'ogg', 'audio/mp4': 'mov'
 }
@@ -70,6 +71,22 @@ async function inspectMedia(source, signal) {
   }
 }
 
+function makeMoviePreview(source, output, signal) {
+  const ratio = 'min(1,min(854/iw,480/ih))'
+  return ffmpeg([
+    '-y', '-loglevel', 'error', ...inputArgs(source),
+    '-map', '0:v:0', '-map', '0:a:0?',
+    '-vf', scaleFilter(ratio) + ',fps=30',
+    '-c:v', 'libx264', '-threads', '2', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+    '-crf', '25', '-maxrate', '1800k', '-bufsize', '3600k',
+    '-c:a', 'aac', '-b:a', '96k', '-ac', '2', '-movflags', '+faststart', output
+  ], { signal })
+}
+
+function scaleFilter(ratio) {
+  return `scale='max(2,trunc(iw*${ratio}/2)*2)':'max(2,trunc(ih*${ratio}/2)*2)'`
+}
+
 async function renderProject(project, output, { cwd, signal, onProgress }) {
   const { clips, caption, aspect } = project
   const soundtracks = project.soundtracks || (project.soundtrack ? [project.soundtrack] : [])
@@ -78,7 +95,7 @@ async function renderProject(project, output, { cwd, signal, onProgress }) {
   const graph = []
   const [width, height] = ASPECTS[aspect] || [1280, 1280]
   const ratio = ASPECTS[aspect] ? `min(${width}/iw,${height}/ih)` : 'min(1,1280/max(iw,ih))'
-  const scale = `scale='max(2,trunc(iw*${ratio}/2)*2)':'max(2,trunc(ih*${ratio}/2)*2)'`
+  const scale = scaleFilter(ratio)
   const fit = ASPECTS[aspect] ? `${scale},pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2` : scale
   for (const [index, clip] of clips.entries()) {
     const { source, seconds } = clip
@@ -116,4 +133,4 @@ async function renderProject(project, output, { cwd, signal, onProgress }) {
   ], { cwd, signal, progress: seconds => onProgress(Math.min(99, Math.floor(100 * seconds / total))) })
 }
 
-module.exports = { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, renderProject }
+module.exports = { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, makeMoviePreview, renderProject }

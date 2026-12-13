@@ -6,7 +6,7 @@ const commands = [
   'update-retry', 'update-quit', 'open-tiktok', 'profile-read', 'profile-photo', 'profile-save',
   'choose-soundtrack', 'remove-soundtrack', 'open-editor'
 ]
-const updates = ['room-state', 'notice', 'discord-status', 'upload-progress', 'tiktok-fallback', 'attachment', 'mix-progress']
+const updates = ['room-state', 'notice', 'discord-status', 'upload-progress', 'tiktok-fallback', 'attachment', 'mix-progress', 'movie-progress']
 
 contextBridge.exposeInMainWorld('desktop', {
   call(name, ...args) {

@@ -25,14 +25,14 @@ Le relais public tourne indépendamment de la fenêtre Live-Chat. Le PC hôte do
 
 | Média | Extensions |
 |---|---|
-| Vidéo | MP4 (H.264 recommandé), M4V, WebM |
+| Vidéo | MP4 (H.264 recommandé), M4V, WebM, MOV (fichier local) |
 | GIF | GIF |
 | Image | PNG, JPG, JPEG, WebP |
 | Son | MP3, WAV, OGG, OPUS, M4A |
 
-Limite de 2 Go par fichier en privé, de 100 Mo dans le salon public et de 45 secondes d’affichage par envoi. Les vidéos courtes tournent en boucle pendant la durée choisie. Un média seul est transféré tel quel et conservé temporairement sur le disque du PC hôte. Pour envoyer une image ou un GIF avec un son, choisir le visuel puis **Ajouter un son**. Live-Chat prépare une vidéo sur le PC de l’expéditeur pour que les deux se lancent ensemble chez les destinataires. Le résultat suit la durée et le volume de l’envoi.
+Limite de 2 Go par fichier en privé, de 100 Mo dans le salon public et de 45 secondes d’affichage par envoi. Les vidéos courtes tournent en boucle pendant la durée choisie. Les fichiers MOV sont convertis en MP4 avant l’envoi pour que tout le salon puisse les lire. Les autres médias envoyés seuls sont transférés tels quels et conservés temporairement sur le disque du PC hôte. Pour envoyer une image ou un GIF avec un son, choisir le visuel puis **Ajouter un son**. Live-Chat prépare une vidéo sur le PC de l’expéditeur pour que les deux se lancent ensemble chez les destinataires. Le résultat suit la durée et le volume de l’envoi.
 
-Le champ **Lien média ou TikTok** accepte les URL HTTPS donnant accès à un des formats ci-dessus. Pour TikTok, coller directement le lien de partage de la vidéo, y compris les liens raccourcis. Les vidéos TikTok publiques qui autorisent l’intégration s’affichent avec le lecteur TikTok dans la superposition. Le lecteur prend en charge le réglage muet. Si TikTok refuse la lecture intégrée ou la limite temporairement, le bouton **Ouvrir sur TikTok** donne accès à la publication d’origine. [Lecteur intégré TikTok](https://developers.tiktok.com/docs/en/embed-player)
+Le champ **Lien média ou TikTok** accepte les URL HTTPS donnant accès aux formats MP4, M4V, WebM, GIF, PNG, JPEG, WebP et audio du tableau. Pour TikTok, coller directement le lien de partage de la vidéo, y compris les liens raccourcis. Les vidéos TikTok publiques qui autorisent l’intégration s’affichent avec le lecteur TikTok dans la superposition. Le lecteur prend en charge le réglage muet. Si TikTok refuse la lecture intégrée ou la limite temporairement, le bouton **Ouvrir sur TikTok** donne accès à la publication d’origine. [Lecteur intégré TikTok](https://developers.tiktok.com/docs/en/embed-player)
 
 L’affichage est mis en file après le transfert. La vitesse d’envoi dépend de la connexion. Pour un jeu en plein écran exclusif, employer son mode fenêtré sans bordure si la superposition n’apparaît pas.
 
