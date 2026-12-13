@@ -38,9 +38,9 @@ L’affichage est mis en file après le transfert. La vitesse d’envoi dépend 
 
 ## Éditeur de montage
 
-1. Cliquer sur **Ouvrir l’éditeur**. Dans cette fenêtre, **Ajouter un clip** importe une vidéo, une image ou un GIF.
-2. Sélectionner un clip sur la timeline pour régler son début et sa fin. Déplacer le curseur de lecture à l’emplacement voulu puis cliquer sur **Scinder**. Les flèches changent l’ordre des clips.
-3. Ajouter une piste audio et du texte, régler leur apparition et choisir un format horizontal, vertical ou carré.
+1. Cliquer sur **Ouvrir l’éditeur**, puis **Importer des médias** pour sélectionner plusieurs vidéos, images, GIF ou sons. La bibliothèque mémorise leurs emplacements sur le PC. Glisser un média sur sa piste ou cliquer sur **+** pour l’ajouter au montage.
+2. Glisser les bords d’un clip pour le rogner. Poser le curseur à l’endroit voulu et cliquer sur **Couper au curseur**, ou appuyer sur **C**. Sélectionner un morceau et cliquer sur **Supprimer** pour le retirer. Les flèches changent l’ordre des clips.
+3. Placer et régler plusieurs sons sur la timeline. Saisir le texte, choisir sa police, sa taille, sa couleur et son fond, puis le déplacer dans l’aperçu. Régler son apparition et choisir un format horizontal, vertical ou carré.
 4. **Exporter en MP4** enregistre un montage de trois minutes maximum. **Préparer pour le salon** charge un montage de 45 secondes maximum dans Live-Chat, puis **Envoyer au salon** le partage.
 
 Le montage et l’aperçu restent sur le PC pendant l’édition. Le rendu utilise le binaire [FFmpeg distribué par ffmpeg-static](https://github.com/eugeneware/ffmpeg-static). Les informations de licence et de provenance accompagnent le binaire dans les archives Windows.

@@ -4,8 +4,10 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { pathToFileURL } = require('node:url')
-const { FORMATS, MAX_FILE, mediaType } = require('./protocol')
+const { FORMATS, MAX_FILE, mediaType, validMedia } = require('./protocol')
 const { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, renderProject } = require('./video-render')
+const MAX_LIBRARY_ITEMS = 250
+const MAX_SOUNDS = 8
 
 function mediaFilters(kinds, name) {
   const extensions = Object.values(FORMATS).filter(([kind]) => kinds.includes(kind)).flatMap(([, suffixes]) => suffixes)
@@ -41,23 +43,28 @@ function formatProject(input, library, maxSeconds) {
   })
   const total = Math.round(clips.reduce((seconds, clip) => seconds + clip.seconds, 0) * 1000) / 1000
   if (total > maxSeconds) throw new Error('La durée maximale est de ' + maxSeconds + ' secondes.')
-  let soundtrack
-  if (input.soundtrack) {
-    const source = library.get(input.soundtrack.id)
-    if (source?.kind !== 'audio') throw new Error('La piste audio est introuvable.')
-    soundtrack = {
-      source, start: numeric(input.soundtrack.start, 0, Math.max(0, source.duration - .1)),
-      offset: numeric(input.soundtrack.offset, 0, total - .1), volume: numeric(input.soundtrack.volume, 0, 100)
+  if (!Array.isArray(input.sounds) || input.sounds.length > MAX_SOUNDS) throw new Error('Utilise jusqu’à huit sons.')
+  const soundtracks = input.sounds.map(sound => {
+    const source = library.get(sound?.id)
+    if (source?.kind !== 'audio') throw new Error('Le son sélectionné est introuvable.')
+    const start = numeric(sound.start, 0, Math.max(0, source.duration - .1))
+    return {
+      source, start, end: numeric(sound.end, start + .099, source.duration),
+      offset: numeric(sound.offset, 0, Math.max(0, total - .001)), volume: numeric(sound.volume, 0, 100)
     }
-  }
+  })
   let caption
-  if (input.caption?.text?.trim()) {
+  if (input.caption) {
     const start = numeric(input.caption.start, 0, total)
-    const words = input.caption.text.trim().replace(/\s+/gu, ' ').slice(0, 80)
-    const text = words.match(/.{1,28}(?:\s|$)|.{1,28}/gu).map(line => line.trim()).join('\n')
-    caption = { text, start, end: numeric(input.caption.end, start + .099, total) }
+    const { image } = input.caption
+    if (typeof image !== 'string' || image.length > 2_500_000) throw new Error('Texte à l’écran invalide.')
+    const png = Buffer.from(image, 'base64')
+    const [width, height] = ASPECTS[input.aspect]
+    if (png.length < 33 || !validMedia('image/png', png) || png.toString('ascii', 12, 16) !== 'IHDR' ||
+        png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) throw new Error('Texte à l’écran invalide.')
+    caption = { png, start, end: numeric(input.caption.end, start + .099, total) }
   }
-  return { clips, soundtrack, caption, aspect: input.aspect, total }
+  return { clips, soundtracks, caption, aspect: input.aspect, total }
 }
 
 async function renderTemporary(project, { signal, onProgress }) {
@@ -83,7 +90,39 @@ function discardRender(source) {
 
 function createEditor({ canOpen, onAttach }) {
   const library = new Map()
-  let window, operation
+  let window, operation, loadedLibrary, editingLibrary
+  const libraryPath = () => path.join(app.getPath('userData'), 'editor-library.json')
+  const list = () => [...library].map(([id, source]) => ({
+    id, name: source.name, kind: source.kind, type: source.type, duration: source.duration, url: pathToFileURL(source.file).href
+  }))
+
+  function loadLibrary() {
+    loadedLibrary ??= (async () => {
+      const entries = await fs.readFile(libraryPath(), 'utf8').then(JSON.parse).catch(() => [])
+      if (!Array.isArray(entries)) return
+      for (const [id, source] of entries.filter(Array.isArray).slice(0, MAX_LIBRARY_ITEMS)) {
+        if (typeof id !== 'string' || typeof source?.file !== 'string' || !path.isAbsolute(source.file)) continue
+        const type = mediaType(source.file)
+        const kind = FORMATS[type]?.[0]
+        if (kind) library.set(id, { ...source, type, kind, name: path.basename(source.file) })
+      }
+    })()
+    return loadedLibrary
+  }
+
+  async function saveLibrary(next) {
+    const target = libraryPath()
+    const temporary = target + '.' + randomUUID() + '.tmp'
+    try {
+      await fs.mkdir(path.dirname(target), { recursive: true })
+      await fs.writeFile(temporary, JSON.stringify([...next]), 'utf8')
+      await fs.rename(temporary, target)
+    } finally {
+      await fs.rm(temporary, { force: true }).catch(() => {})
+    }
+    library.clear()
+    for (const [id, source] of next) library.set(id, source)
+  }
 
   function handler(name, callback) {
     ipcMain.handle('editor-' + name, async (event, ...args) => {
@@ -94,28 +133,62 @@ function createEditor({ canOpen, onAttach }) {
     })
   }
 
-  handler('import', async kind => {
-    if (library.size >= 48) throw new Error('La bibliothèque est pleine.')
-    const kinds = kind === 'audio' ? ['audio'] : ['video', 'image']
+  async function editLibrary(callback) {
+    if (editingLibrary || operation) throw new Error('Une action est déjà en cours.')
+    editingLibrary = true
+    try {
+      await loadLibrary()
+      return await callback()
+    } finally {
+      editingLibrary = false
+    }
+  }
+  handler('library', async () => {
+    await loadLibrary()
+    return list()
+  })
+  handler('import', () => editLibrary(async () => {
+    const kinds = ['video', 'image', 'audio']
     const { canceled, filePaths } = await dialog.showOpenDialog(window, {
-      properties: ['openFile'],
-      filters: mediaFilters(kinds, kind === 'audio' ? 'Sons' : 'Vidéos et images')
+      properties: ['openFile', 'multiSelections'],
+      filters: mediaFilters(kinds, 'Vidéos, images, GIF et sons')
     })
     if (canceled) return undefined
-    const source = await localSource(filePaths[0], kinds)
-    source.kind = FORMATS[source.type][0]
-    if (source.kind !== 'image') {
-      Object.assign(source, await inspectMedia(source, AbortSignal.timeout(15000)))
-      if (source.duration < .1 || !(source.kind === 'audio' ? source.hasAudio : source.hasVideo)) {
-        throw new Error('Impossible de lire la durée de ce média.')
+    const next = new Map(library)
+    const paths = new Map([...library].map(([id, source]) => [path.resolve(source.file).toLowerCase(), id]))
+    let imported = 0
+    let skipped = 0
+    for (const file of new Set(filePaths)) {
+      const key = path.resolve(file).toLowerCase()
+      const existing = paths.get(key)
+      if (!existing && next.size >= MAX_LIBRARY_ITEMS) { skipped++; continue }
+      try {
+        const source = await localSource(file, kinds)
+        source.kind = FORMATS[source.type][0]
+        if (source.kind !== 'image') {
+          Object.assign(source, await inspectMedia(source, AbortSignal.timeout(15000)))
+          if (source.duration < .1 || !(source.kind === 'audio' ? source.hasAudio : source.hasVideo)) {
+            throw new Error('Média illisible.')
+          }
+        }
+        const id = existing || randomUUID()
+        next.set(id, source)
+        paths.set(key, id)
+        imported++
+      } catch {
+        skipped++
       }
     }
-    const id = randomUUID()
-    library.set(id, source)
-    return { id, url: pathToFileURL(source.file).href, kind: source.kind, name: source.name, duration: source.duration }
-  })
+    if (imported) await saveLibrary(next)
+    return { items: list(), imported, skipped }
+  }))
+  handler('remove', id => editLibrary(async () => {
+    const next = new Map(library)
+    if (next.delete(id)) await saveLibrary(next)
+    return list()
+  }))
   handler('render', async (input, mode) => {
-    if (operation) throw new Error('Un export est déjà en cours.')
+    if (operation || editingLibrary) throw new Error('Une action est déjà en cours.')
     const attach = mode === 'attach'
     const project = formatProject(input, library, attach ? 45 : MAX_PROJECT_SECONDS)
     const task = new AbortController()
@@ -158,7 +231,7 @@ function createEditor({ canOpen, onAttach }) {
     async open() {
       if (!window) {
         const view = new BrowserWindow({
-          width: 1180, height: 820, minWidth: 790, minHeight: 640, show: false,
+          width: 1260, height: 840, minWidth: 790, minHeight: 640, show: false,
           title: 'Montage · Live-Chat', backgroundColor: '#11131a', autoHideMenuBar: true,
           webPreferences: {
             contextIsolation: true, sandbox: true, nodeIntegration: false,

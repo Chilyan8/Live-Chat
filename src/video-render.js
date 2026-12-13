@@ -71,7 +71,8 @@ async function inspectMedia(source, signal) {
 }
 
 async function renderProject(project, output, { cwd, signal, onProgress }) {
-  const { clips, soundtrack, caption, aspect } = project
+  const { clips, caption, aspect } = project
+  const soundtracks = project.soundtracks || (project.soundtrack ? [project.soundtrack] : [])
   const total = clips.reduce((seconds, clip) => seconds + clip.seconds, 0)
   const inputs = []
   const graph = []
@@ -89,23 +90,27 @@ async function renderProject(project, output, { cwd, signal, onProgress }) {
     graph.push(`${audio},atrim=duration=${seconds}[a${index}]`)
   }
   graph.push(clips.map((_clip, index) => `[v${index}][a${index}]`).join('') + `concat=n=${clips.length}:v=1:a=1[visual][original]`)
-  if (soundtrack) {
-    inputs.push(...inputArgs(soundtrack.source, { seek: soundtrack.start }))
-    const offset = Math.round(soundtrack.offset * 1000)
-    graph.push(`[${clips.length}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=duration=${total - soundtrack.offset},asetpts=PTS-STARTPTS,volume=${soundtrack.volume / 100},adelay=${offset}|${offset}[music]`)
-    graph.push('[original][music]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[audio]')
+  if (soundtracks.length) {
+    const pads = soundtracks.map((sound, index) => {
+      inputs.push(...inputArgs(sound.source, { seek: sound.start }))
+      const offset = Math.round(sound.offset * 1000)
+      const seconds = Math.min(total - sound.offset, (sound.end ?? Infinity) - sound.start)
+      const pad = `[music${index}]`
+      graph.push(`[${clips.length + index}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=duration=${seconds},asetpts=PTS-STARTPTS,volume=${sound.volume / 100},adelay=${offset}|${offset}${pad}`)
+      return pad
+    })
+    graph.push(`[original]${pads.join('')}amix=inputs=${pads.length + 1}:duration=first:normalize=0,alimiter=limit=0.95[audio]`)
   }
   if (caption) {
-    await fs.copyFile(path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts', 'segoeui.ttf'), path.join(cwd, 'title.ttf'))
-    await fs.writeFile(path.join(cwd, 'caption.txt'), caption.text, 'utf8')
-    graph.push("[visual]drawtext=fontfile=title.ttf:textfile=caption.txt:expansion=none:fontsize=h/24:fontcolor=white:" +
-      "box=1:boxcolor=black@0.68:boxborderw=9:x=(w-tw)/2:y=h*0.79-th/2:" +
-      `enable='between(t,${caption.start},${caption.end})'[captioned]`)
+    const image = path.join(cwd, 'caption.png')
+    await fs.writeFile(image, caption.png)
+    inputs.push('-protocol_whitelist', 'file', '-f', 'png_pipe', '-i', image)
+    graph.push(`[visual][${clips.length + soundtracks.length}:v]overlay=repeatlast=1:enable='gte(t,${caption.start})*lt(t,${caption.end})'[captioned]`)
   }
   await ffmpeg([
     '-y', '-loglevel', 'error', '-progress', 'pipe:1', '-filter_complex_threads', '2',
     ...inputs, '-filter_complex', graph.join(';'),
-    '-map', caption ? '[captioned]' : '[visual]', '-map', soundtrack ? '[audio]' : '[original]',
+    '-map', caption ? '[captioned]' : '[visual]', '-map', soundtracks.length ? '[audio]' : '[original]',
     '-t', String(total), '-c:v', 'libx264', '-threads', '4', '-preset', 'veryfast', '-crf', '23',
     '-maxrate', '3300k', '-bufsize', '5000k', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', output
   ], { cwd, signal, progress: seconds => onProgress(Math.min(99, Math.floor(100 * seconds / total))) })

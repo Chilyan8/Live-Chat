@@ -1,7 +1,9 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('editor', {
-  import: kind => ipcRenderer.invoke('editor-import', kind),
+  library: () => ipcRenderer.invoke('editor-library'),
+  import: () => ipcRenderer.invoke('editor-import'),
+  remove: id => ipcRenderer.invoke('editor-remove', id),
   render: (project, mode) => ipcRenderer.invoke('editor-render', project, mode),
   cancel: () => ipcRenderer.invoke('editor-cancel'),
   progress: callback => ipcRenderer.on('editor-progress', (_event, value) => callback(value))
