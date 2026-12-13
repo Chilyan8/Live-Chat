@@ -48,6 +48,9 @@ button:disabled { opacity: .46; cursor: default; }
 #join-form, .controls, details { margin-top: 17px; padding-top: 15px; border-top: 1px solid var(--line); }
 #join-form .row, .controls .row { margin-top: 8px; }
 .room-divider { margin: 15px 0 7px; padding-top: 12px; border-top: 1px solid var(--line); }
+.update-panel { max-width: 580px; }
+.update-panel progress { display: block; width: 100%; margin-top: 10px; accent-color: var(--accent); }
+.update-panel .row { margin-top: 14px; }
 #public-status { margin-top: 6px; color: var(--muted); font-size: .85rem; }
 #public-status:empty { display: none; }
 summary { cursor: pointer; font-weight: 600; }

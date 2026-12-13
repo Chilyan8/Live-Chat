@@ -1,7 +1,7 @@
 {
   "name": "live-chat",
   "productName": "Live-Chat",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Des salons qui affichent les messages et médias de vos amis sur Windows.",
   "main": "src/main.js",
   "private": true,
@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "discord.js": "14.28.1",
-    "ws": "8.23.2"
+    "ws": "8.23.2",
+    "yauzl": "3.4.0"
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",

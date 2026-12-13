@@ -17,7 +17,16 @@
       </div>
       <output id="connection"><i></i><span>Hors ligne</span></output>
     </header>
-    <div class="columns">
+    <section id="update-panel" class="card update-panel" aria-live="polite" hidden>
+      <h2 id="update-title">Vérification des mises à jour</h2>
+      <p id="update-detail"></p>
+      <progress id="update-progress" max="100" hidden aria-label="Téléchargement de la mise à jour"></progress>
+      <div class="row">
+        <button id="update-retry" class="secondary" hidden>Réessayer</button>
+        <button id="update-quit" class="quiet">Quitter</button>
+      </div>
+    </section>
+    <div id="chat-panel" class="columns">
       <section class="card room" aria-labelledby="room-title">
         <h2 id="room-title">Salons</h2>
         <div class="row">

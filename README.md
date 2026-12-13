@@ -80,7 +80,9 @@ Avec Node.js 24, exécuter `npm ci`, puis `npm start`. Placer la version Windows
 
 ## Publier une mise à jour
 
-Depuis la version 1.2.0, l’application vérifie au démarrage la dernière Release stable de Chilyan8/Live-Chat. Quand une version supérieure contient le ZIP Windows, elle propose **Télécharger** ou **Plus tard**. Le téléchargement s’ouvre dans le navigateur. Les utilisateurs extraient ensuite le nouveau ZIP et lancent son exécutable. Les versions antérieures à 1.2.0 doivent être mises à jour manuellement une fois.
+À partir de la 1.4.0, Live-Chat installe les mises à jour stables automatiquement. Il vérifie au démarrage et toutes les cinq minutes, télécharge le ZIP de la Release GitHub, vérifie son empreinte SHA-256, puis relance l’application. Si GitHub est temporairement indisponible après la détection d’une mise à jour requise, l’écran d’installation propose **Réessayer** ou **Quitter**.
+
+Pour passer d’une version antérieure à la 1.4.0, quitter complètement l’application depuis son icône près de l’horloge, puis extraire le nouveau ZIP et lancer son exécutable. Le salon public exige une version à jour dès qu’une Release compatible avec l’installation automatique est publiée. L’ancien exécutable d’une version qui gère déjà l’installation automatique ouvre aussi la dernière version qu’il a installée sur ce PC.
 
 1. Pour une version suivante, augmenter le numéro avec `npm version patch --no-git-tag-version`.
 2. Exécuter `npm run package:win`. Le script crée le ZIP dans le dossier de la version, par exemple `dist/v1.3.0/Live-Chat-Windows-x64.zip`.

@@ -4,6 +4,7 @@ const { Resolver } = require('node:dns/promises')
 const { setTimeout: delay } = require('node:timers/promises')
 const { startRelay } = require('../src/relay')
 const { REPOSITORY, DIRECTORY_BRANCH, DIRECTORY_FILE, publicRoomEntry } = require('../src/public-room')
+const { AUTOMATIC_UPDATE_VERSION, checkForUpdate, compareVersions } = require('../src/updates')
 
 const root = path.resolve(__dirname, '..')
 const stop = new AbortController()
@@ -89,7 +90,18 @@ async function healthy(origin, waitForDns) {
 async function main() {
   if (process.platform !== 'win32') throw new Error('Ce lanceur utilise cloudflared.exe sur Windows.')
   const token = credential()
-  const relay = await startRelay({ publicRoom: true, port: 37121 })
+  let minimum = null
+  const checkVersion = async () => {
+    const release = await checkForUpdate('0.0.0').catch(() => null)
+    if (release && compareVersions(release.version, AUTOMATIC_UPDATE_VERSION) >= 0 &&
+        (!minimum || compareVersions(release.version, minimum) === 1)) {
+      minimum = release.version
+      console.log('Version minimale du salon public · ' + minimum)
+    }
+  }
+  await checkVersion()
+  const relay = await startRelay({ publicRoom: true, port: 37121, minimumVersion: () => minimum })
+  const versionTimer = setInterval(checkVersion, 3 * 60_000)
   try {
     while (!stop.signal.aborted) {
       const tunnel = openTunnel(relay.origin)
@@ -120,6 +132,7 @@ async function main() {
       if (!stop.signal.aborted) await delay(4000, undefined, { signal: stop.signal })
     }
   } finally {
+    clearInterval(versionTimer)
     relay.close()
   }
 }

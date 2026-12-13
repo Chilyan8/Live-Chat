@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, clipboard, screen, shell } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, clipboard, screen } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs/promises')
 const { spawn } = require('node:child_process')
@@ -8,7 +8,8 @@ const { address, MAX_FILE, mediaType, normalize, POSITIONS } = require('./protoc
 const { startRelay } = require('./relay')
 const { connectDiscord } = require('./discord')
 const { sendMedia, sendRequest, sendLink, jsonPost } = require('./send')
-const { checkForUpdate } = require('./updates')
+const { checkForUpdate, compareVersions } = require('./updates')
+const { installUpdate, newestInstallation } = require('./install-update')
 const { mediaUrl } = require('./media-link')
 const { findPublicRoom } = require('./public-room')
 const { createTray } = require('./tray')
@@ -21,6 +22,11 @@ let tray, publicLookup, publicRetry
 let publicMode = false
 let publicUnavailable = false
 let quitting = false
+let updateState = app.isPackaged ? { phase: 'checking' } : null
+let requiredVersion
+let updateInProgress = false
+let updateTimer
+const updateShutdown = new AbortController()
 let muted = false
 let paused = false
 
@@ -34,7 +40,7 @@ const overlaySend = (channel, value) => {
 const state = () => ({
   origin: room?.origin || '', connected: !!room?.connected, count: room?.count || 0,
   hosting: !!relay, publicAddress: publicAddress || '', muted, paused, publicMode, publicUnavailable,
-  discord: !!closeDiscord
+  discord: !!closeDiscord, update: updateState
 })
 const reportState = () => panelSend('room-state', state())
 
@@ -79,12 +85,22 @@ function connect(origin, key, isPublic = false) {
   function open() {
     if (room !== connection) return
     const socket = new WebSocket(events, {
-      headers: { Authorization: 'Bearer ' + key }, handshakeTimeout: 8000, maxPayload: 16_384
+      headers: { Authorization: 'Bearer ' + key, 'X-Live-Chat-Version': app.getVersion() },
+      handshakeTimeout: 8000, maxPayload: 16_384
     })
     connection.socket = socket
     let refused = false
     socket.on('unexpected-response', (request, response) => {
       response.resume()
+      if (app.isPackaged && isPublic && response.statusCode === 426 && room === connection) {
+        const minimum = response.headers['x-live-chat-minimum-version']
+        if (compareVersions(minimum, app.getVersion()) === 1) {
+          requiredVersion = minimum
+          setUpdate({ phase: 'checking' })
+          disconnect()
+          void enforceUpdate()
+        }
+      }
       refused = [401, 403, 404].includes(response.statusCode)
       if (room === connection && refused && !isPublic) panelSend('notice', 'Accès refusé. Vérifie l’invitation.')
       request.destroy()
@@ -261,6 +277,9 @@ function handler(name, callback) {
     if (!panel || event.sender !== panel.webContents || event.senderFrame !== panel.webContents.mainFrame) {
       return { error: 'Action refusée.' }
     }
+    if (updateState && !['state', 'update-retry', 'update-quit'].includes(name)) {
+      return { error: 'La mise à jour est en cours.' }
+    }
     try { return { value: await callback(...args) } } catch (error) {
       return { error: error.message || 'Action impossible.' }
     }
@@ -268,6 +287,8 @@ function handler(name, callback) {
 }
 
 handler('state', state)
+handler('update-retry', () => { void enforceUpdate() })
+handler('update-quit', () => { setImmediate(() => app.quit()) })
 handler('host', host)
 handler('stop-host', () => { stopHost(); return joinPublic() })
 handler('join-public', () => {
@@ -379,31 +400,63 @@ ipcMain.on('overlay-error', event => {
   if (event.sender === overlay?.webContents) panelSend('notice', 'Ce média n’a pas pu être lu sur ce PC.')
 })
 
-function offerUpdate(window) {
+function setUpdate(value) {
+  updateState = value
+  reportState()
+}
+
+function restartInto(exe) {
+  const args = ['--user-data-dir=' + app.getPath('userData')]
+  app.relaunch({ execPath: exe, args })
+  app.quit()
+}
+
+async function enforceUpdate() {
+  if (!app.isPackaged || updateInProgress || quitting) return
+  updateInProgress = true
   const installed = app.getVersion()
-  void checkForUpdate(installed, {
-    async confirm(version) {
-      if (window.isDestroyed() || !window.isVisible()) return false
-      const { response } = await dialog.showMessageBox(window, {
-        type: 'info',
-        title: 'Mise à jour de Live-Chat',
-        message: 'La version ' + version + ' est disponible.',
-        detail: 'Version installée · ' + installed + '\nTélécharge le ZIP sur GitHub, extrais-le, puis ouvre Live-Chat.exe dans le nouveau dossier.',
-        buttons: ['Plus tard', 'Télécharger'],
-        defaultId: 1,
-        cancelId: 0,
-        noLink: true
-      })
-      return response === 1 && !window.isDestroyed()
-    },
-    async download(url) {
-      try {
-        await shell.openExternal(url)
-      } catch {
-        if (!window.isDestroyed()) panelSend('notice', 'Impossible d’ouvrir GitHub pour télécharger la mise à jour.')
-      }
+  const destination = path.join(app.getPath('userData'), 'versions')
+  const requirement = path.join(destination, 'required-version.txt')
+  try {
+    const saved = await fs.readFile(requirement, 'utf8').catch(() => '')
+    if (compareVersions(saved, installed) === 1 &&
+        (!requiredVersion || compareVersions(saved, requiredVersion) === 1)) requiredVersion = saved
+    const available = await newestInstallation(destination, installed)
+    if (available && (!requiredVersion || compareVersions(available.version, requiredVersion) >= 0)) {
+      restartInto(available.exe)
+      return
     }
-  }).catch(() => {})
+    const latest = await checkForUpdate(installed)
+    if (latest && (!requiredVersion || compareVersions(latest.version, requiredVersion) >= 0)) {
+      requiredVersion = latest.version
+      disconnect()
+      showPanel()
+      setUpdate({ phase: 'downloading', version: requiredVersion, progress: 0 })
+      await fs.mkdir(destination, { recursive: true })
+      await fs.writeFile(requirement, requiredVersion)
+      const exe = await installUpdate(destination, latest, {
+        signal: AbortSignal.any([updateShutdown.signal, AbortSignal.timeout(15 * 60_000)]),
+        progress: value => setUpdate({
+          phase: value === null ? 'installing' : 'downloading', version: requiredVersion, progress: value
+        })
+      })
+      if (!quitting) restartInto(exe)
+      return
+    }
+    if (requiredVersion) throw new Error('La mise à jour requise est temporairement indisponible.')
+  } catch (error) {
+    if (quitting) return
+    if (requiredVersion) {
+      setUpdate({ phase: 'failed', version: requiredVersion, error: error.message })
+      return
+    }
+  } finally {
+    updateInProgress = false
+  }
+  if (quitting) return
+  const initialCheck = updateState?.phase === 'checking'
+  setUpdate(null)
+  if (initialCheck && !room && !relay) joinPublic()
 }
 
 async function start() {
@@ -437,8 +490,10 @@ async function start() {
   })
   await Promise.all([panel.loadFile(fileAt('index.html')), overlay.loadFile(fileAt('overlay.html'))])
   panel.show()
-  if (app.isPackaged) offerUpdate(panel)
-  joinPublic()
+  if (app.isPackaged) {
+    void enforceUpdate()
+    updateTimer = setInterval(enforceUpdate, 5 * 60_000)
+  } else joinPublic()
 }
 
 function showPanel() {
@@ -462,6 +517,8 @@ else {
   })
   app.on('before-quit', () => {
     quitting = true
+    clearInterval(updateTimer)
+    updateShutdown.abort()
     disconnect()
     stopHost()
     if (tray && !tray.isDestroyed()) tray.destroy()

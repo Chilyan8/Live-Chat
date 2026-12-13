@@ -7,6 +7,23 @@ let attached = false
 
 const fileHint = () => 'Vidéo, GIF ou son · ' + (state.publicMode ? '100 Mo max.' : '2 Go max.')
 
+function showUpdate(update) {
+  $('chat-panel').hidden = !!update
+  $('connection').hidden = !!update
+  $('update-panel').hidden = !update
+  if (!update) return
+  const checking = update.phase === 'checking'
+  const downloading = update.phase === 'downloading'
+  const installing = update.phase === 'installing'
+  $('update-title').textContent = checking ? 'Vérification des mises à jour' : 'Mise à jour obligatoire · ' + update.version
+  $('update-detail').textContent = checking ? 'Connexion à GitHub…'
+    : downloading ? 'Téléchargement · ' + update.progress + ' %'
+      : installing ? 'Installation et redémarrage…' : update.error
+  $('update-progress').hidden = !downloading
+  if (downloading) $('update-progress').value = update.progress
+  $('update-retry').hidden = update.phase !== 'failed'
+}
+
 function notice(text, error = false) {
   $('notice').textContent = text
   $('notice').dataset.error = error
@@ -14,6 +31,7 @@ function notice(text, error = false) {
 
 function refresh(next = state) {
   state = next
+  showUpdate(state.update)
   const connection = $('connection')
   connection.dataset.online = state.connected
   const online = state.count ? state.count + (state.count === 1 ? ' PC connecté' : ' PC connectés') : 'Connecté'
@@ -65,6 +83,8 @@ $('host').onclick = async () => {
   refresh(result?.value || state)
   if (result?.value?.publicAddress) notice('Salon ouvert. Copie l’invitation pour tes amis.')
 }
+$('update-retry').onclick = () => call('update-retry')
+$('update-quit').onclick = () => call('update-quit')
 $('stop-host').onclick = async () => {
   if (await call('stop-host')) notice('Salon fermé.')
 }

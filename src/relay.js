@@ -8,6 +8,7 @@ const { pipeline } = require('node:stream/promises')
 const { WebSocket, WebSocketServer } = require('ws')
 const { FORMATS, MAX_FILE, PUBLIC_ROOM_FILE_LIMIT, CHUNK_SIZE, DIRECT_LIMIT, normalize, validMedia } = require('./protocol')
 const { openMediaLink, mediaUrl } = require('./media-link')
+const { compareVersions } = require('./updates')
 
 const newKey = () => randomBytes(24).toString('base64url')
 const allowed = (request, key) => {
@@ -34,7 +35,7 @@ function readBody(request, limit) {
   })
 }
 
-async function startRelay({ key = newKey(), webhook = newKey(), port = 0, publicRoom = false } = {}) {
+async function startRelay({ key = newKey(), webhook = newKey(), port = 0, publicRoom = false, minimumVersion = () => null } = {}) {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'potes-media-'))
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 })
   const shutdown = new AbortController()
@@ -321,12 +322,23 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
     for (const socket of sockets.clients) send(socket, { count: sockets.clients.size })
   }
 
+  function requiresUpdate(version, minimum) {
+    return !!minimum && !(compareVersions(version, minimum) >= 0)
+  }
+
   server.on('upgrade', (request, socket, head) => {
     if (request.url !== '/events' || !allowed(request, key) || sockets.clients.size >= 24) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
       return
     }
+    const version = request.headers['x-live-chat-version']
+    const minimum = minimumVersion()
+    if (requiresUpdate(version, minimum)) {
+      socket.end('HTTP/1.1 426 Upgrade Required\r\nX-Live-Chat-Minimum-Version: ' + minimum + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+      return
+    }
     sockets.handleUpgrade(request, socket, head, client => {
+      client.version = version
       client.on('error', () => {})
       client.alive = true
       client.on('pong', () => { client.alive = true })
@@ -338,7 +350,12 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
   })
   const heartbeat = setInterval(() => {
     prune(Date.now())
+    const minimum = minimumVersion()
     for (const socket of sockets.clients) {
+      if (requiresUpdate(socket.version, minimum)) {
+        socket.close(4009, 'Mise à jour requise.')
+        continue
+      }
       if (!socket.alive) {
         socket.terminate()
         continue
