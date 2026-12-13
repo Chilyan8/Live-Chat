@@ -19,7 +19,12 @@
     </header>
     <div class="columns">
       <section class="card room" aria-labelledby="room-title">
-        <h2 id="room-title">Salon privé</h2>
+        <h2 id="room-title">Salons</h2>
+        <div class="row">
+          <button id="join-public" class="secondary">Rejoindre le salon public</button>
+        </div>
+        <p id="public-status" role="status"></p>
+        <h3 class="room-divider">Salon privé</h3>
         <div class="row">
           <button id="host" class="secondary">Créer un salon</button>
           <button id="stop-host" class="quiet" hidden>Fermer le salon</button>
@@ -67,6 +72,10 @@
             <button id="file" type="button" class="secondary">Ajouter un fichier</button>
             <span id="file-name">Vidéo, GIF ou son · 2 Go max.</span>
             <button id="remove" type="button" class="quiet" hidden>Retirer</button>
+          </div>
+          <div class="media-link">
+            <label for="media-link">Lien vidéo ou GIF</label>
+            <input id="media-link" type="url" maxlength="3000" placeholder="https://…" autocomplete="off" spellcheck="false">
           </div>
           <div class="options">
             <div>

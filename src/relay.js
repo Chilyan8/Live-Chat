@@ -7,6 +7,7 @@ const path = require('node:path')
 const { pipeline } = require('node:stream/promises')
 const { WebSocket, WebSocketServer } = require('ws')
 const { FORMATS, MAX_FILE, CHUNK_SIZE, DIRECT_LIMIT, normalize, validMedia } = require('./protocol')
+const { openMediaLink, mediaUrl } = require('./media-link')
 
 const newKey = () => randomBytes(24).toString('base64url')
 const allowed = (request, key) => {
@@ -33,11 +34,14 @@ function readBody(request, limit) {
   })
 }
 
-async function startRelay({ key = newKey(), webhook = newKey(), port = 0 } = {}) {
+async function startRelay({ key = newKey(), webhook = newKey(), port = 0, publicRoom = false } = {}) {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'potes-media-'))
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 })
   const shutdown = new AbortController()
   const clips = new Map()
+  const links = new Map()
+  const roomLimit = publicRoom ? 100_000_000 : MAX_FILE
+  const clients = new Map()
   let bytes = 0
   let closed = false
   const outgoing = []
@@ -50,6 +54,12 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0 } = {})
     while (outgoing[0]?.endsAt <= now) outgoing.shift()
     for (const file of clips.values()) {
       if (file.until <= now && !file.busy) discard(file).catch(() => {})
+    }
+    for (const [id, link] of links) {
+      if (link.until <= now) links.delete(id)
+    }
+    for (const [ip, usage] of clients) {
+      if (usage.until <= now) clients.delete(ip)
     }
   }
 
@@ -67,11 +77,11 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0 } = {})
   function reserve(input, type, size, scope) {
     if (closed) throw issue(503, 'Le salon est fermé.')
     if (!Object.hasOwn(FORMATS, type)) throw issue(415, 'Format de média non reconnu.')
-    if (!Number.isSafeInteger(size) || size < 1 || size > MAX_FILE) {
-      throw issue(413, 'Le fichier doit faire entre 1 octet et 2 Go.')
+    if (!Number.isSafeInteger(size) || size < 1 || size > roomLimit) {
+      throw issue(413, publicRoom ? 'Le salon public accepte les fichiers jusqu’à 100 Mo.' : 'Le fichier doit faire entre 1 octet et 2 Go.')
     }
     prune(Date.now())
-    if ([...clips.values()].filter(file => !file.event).length >= 4 || bytes + size > 4 * MAX_FILE) {
+    if ([...clips.values()].filter(file => !file.event).length >= 4 || bytes + size > 4 * roomLimit) {
       throw issue(429, 'Trop de médias en attente. Réessaie dans quelques secondes.')
     }
     const id = randomUUID()
@@ -127,6 +137,54 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0 } = {})
       file.busy = false
       if (!file.event) discard(file).catch(() => { file.until = 0 })
     }
+  }
+
+  async function completeLink(link, input, url) {
+    let response
+    try {
+      const source = await openMediaLink(url, { signal: shutdown.signal })
+      response = source.response
+      const result = await publishStream(input, source.type, response, source.size, roomLimit)
+      link.result = { id: result.id, startAt: result.startAt }
+    } catch (error) {
+      link.error = error.status ? error.message : 'Le site n’a pas fourni le média. Vérifie que le lien est accessible.'
+    } finally {
+      response?.destroy()
+      link.until = Date.now() + 60_000
+    }
+  }
+
+  function startLink(input, scope) {
+    const url = mediaUrl(input?.url).href
+    prune(Date.now())
+    if (links.size >= 24 || [...links.values()].filter(link => !link.result && !link.error).length >= 3) {
+      throw issue(429, 'Trop de liens sont en cours de récupération.')
+    }
+    const id = randomUUID()
+    const link = { scope, until: Infinity }
+    links.set(id, link)
+    void completeLink(link, input.options || {}, url)
+    return { id }
+  }
+
+  function linkStatus(id, scope) {
+    const link = links.get(id)
+    if (!link || link.scope !== scope || link.until <= Date.now()) throw issue(404, 'Le transfert a expiré.')
+    if (link.error) throw issue(422, link.error)
+    return link.result || { pending: true }
+  }
+
+  function limitPublicSends(request) {
+    const now = Date.now()
+    const ip = String(request.headers['cf-connecting-ip'] || request.socket.remoteAddress).slice(0, 64)
+    let usage = clients.get(ip)
+    if (!usage || usage.until <= now) {
+      prune(now)
+      if (clients.size >= 1000) throw issue(429, 'Le salon public reçoit trop de messages.')
+      usage = { count: 0, until: now + 60_000 }
+      clients.set(ip, usage)
+    }
+    if (++usage.count > 8) throw issue(429, 'Attends un peu avant de renvoyer dans le salon public.')
   }
 
   function publish(input, file) {
@@ -218,6 +276,7 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0 } = {})
 
   const server = http.createServer({ requestTimeout: 45_000, headersTimeout: 10_000 }, async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff')
+    if (!request.url.startsWith('/')) return response.writeHead(400).end()
     const url = new URL('http://127.0.0.1' + request.url)
     const json = (status, data) => response.writeHead(status, {
       'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
@@ -230,13 +289,21 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0 } = {})
         ? media(request, response, file)
         : json(404, { error: 'Média expiré.' })
     }
-    const endpoint = /^\/(broadcast|webhook)(\/uploads(?:\/([a-f0-9-]{36}))?)?$/.exec(url.pathname)
+    const endpoint = /^\/(broadcast|webhook)(?:\/(uploads|links)(?:\/([a-f0-9-]{36}))?)?$/.exec(url.pathname)
     if (!endpoint) return json(404, { error: 'Page introuvable.' })
-    const [, scope, uploads, id] = endpoint
+    const [, scope, action, id] = endpoint
     const secret = scope === 'broadcast' ? key : webhook
     if (!allowed(request, secret)) return json(401, { error: 'Code du salon invalide.' })
     try {
-      if (uploads) return json(request.method === 'POST' ? 201 : 200, await upload(request, url, scope, id))
+      if (publicRoom && request.method === 'POST' && !id) limitPublicSends(request)
+      if (action === 'uploads') return json(request.method === 'POST' ? 201 : 200, await upload(request, url, scope, id))
+      if (action === 'links') {
+        if (id && request.method === 'GET') return json(200, linkStatus(id, scope))
+        if (!id && request.method === 'POST') {
+          return json(202, startLink(JSON.parse((await readBody(request, 8192)).toString()), scope))
+        }
+        return json(405, { error: 'Méthode non autorisée.' })
+      }
       if (request.method !== 'POST') return json(405, { error: 'Méthode non autorisée.' })
       const type = (request.headers['content-type'] || '').split(';')[0]
       const result = type === 'application/json'

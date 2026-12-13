@@ -3,6 +3,9 @@ let state = {}
 let position = 'br'
 let sending = false
 let starting = false
+let attached = false
+
+const fileHint = () => 'Vidéo, GIF ou son · ' + (state.publicMode ? '100 Mo max.' : '2 Go max.')
 
 function notice(text, error = false) {
   $('notice').textContent = text
@@ -14,7 +17,12 @@ function refresh(next = state) {
   const connection = $('connection')
   connection.dataset.online = state.connected
   const online = state.count ? state.count + (state.count === 1 ? ' PC connecté' : ' PC connectés') : 'Connecté'
-  connection.querySelector('span').textContent = state.connected ? online : state.origin ? 'Connexion au salon…' : 'Hors ligne'
+  connection.querySelector('span').textContent = state.connected ? online : state.origin || state.publicMode ? 'Connexion au salon…' : 'Hors ligne'
+  $('join-public').disabled = !!state.hosting || !!state.publicMode
+  $('join-public').textContent = state.publicMode ? 'Salon public' : 'Rejoindre le salon public'
+  if (!state.publicMode) $('public-status').textContent = ''
+  else if (state.connected) $('public-status').textContent = 'Envois visibles par toutes les personnes connectées.'
+  else $('public-status').textContent = state.publicUnavailable ? 'Salon public indisponible. Reconnexion automatique…' : 'Recherche du salon public…'
   if (state.connected && $('notice').textContent === 'Connexion au salon…') notice('Salon rejoint.')
   $('host').hidden = !!state.publicAddress
   $('host').disabled = starting
@@ -24,7 +32,8 @@ function refresh(next = state) {
   $('integrations').hidden = !state.hosting
   $('webhook').disabled = !state.publicAddress
   $('join-form').hidden = !!state.hosting
-  $('leave').hidden = !state.origin
+  $('leave').hidden = !state.origin && !state.publicMode
+  if (!attached) $('file-name').textContent = fileHint()
   $('discord-stop').hidden = !state.discord
   $('mute').textContent = state.muted ? 'Rétablir le son' : 'Couper le son'
   $('pause').textContent = state.paused ? 'Reprendre' : 'Mettre en pause'
@@ -59,6 +68,7 @@ $('host').onclick = async () => {
 $('stop-host').onclick = async () => {
   if (await call('stop-host')) notice('Salon fermé.')
 }
+$('join-public').onclick = () => call('join-public')
 $('join-form').onsubmit = async event => {
   event.preventDefault()
   notice('Connexion au salon…')
@@ -81,14 +91,19 @@ $('file').onclick = async () => {
   const { name, size } = result.value
   const unit = size >= 1e9 ? 'gigabyte' : 'megabyte'
   const formatted = new Intl.NumberFormat('fr-FR', { style: 'unit', unit, maximumFractionDigits: 2 })
+  attached = true
   $('file-name').textContent = name + ' · ' + formatted.format(size / (unit === 'gigabyte' ? 1e9 : 1e6))
+  $('media-link').disabled = true
   $('remove').hidden = false
 }
 $('remove').onclick = async () => {
   if (!await call('remove-file')) return
-  $('file-name').textContent = 'Vidéo, GIF ou son · 2 Go max.'
+  attached = false
+  $('file-name').textContent = fileHint()
+  $('media-link').disabled = false
   $('remove').hidden = true
 }
+$('media-link').oninput = () => { $('file').disabled = !!$('media-link').value.trim() }
 $('caption-text').oninput = () => { $('length').textContent = $('caption-text').value.length + ' / 240' }
 for (const name of ['size', 'volume']) {
   $(name).oninput = () => { $(name + '-label').textContent = $(name).value + ' %' }
@@ -104,9 +119,10 @@ $('compose').onsubmit = async event => {
   if (sending) return
   sending = true
   refresh()
-  notice('Envoi en cours…')
+  const link = $('media-link').value.trim()
+  notice(link ? 'Récupération du média…' : 'Envoi en cours…')
   const result = await call('broadcast', {
-    text: $('caption-text').value, position, caption: $('caption').value,
+    text: $('caption-text').value, link, position, caption: $('caption').value,
     seconds: $('seconds').value, size: $('size').value, volume: $('volume').value
   })
   if (result) notice('Message ajouté à la file du salon.')

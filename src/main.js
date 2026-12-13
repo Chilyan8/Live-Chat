@@ -7,19 +7,24 @@ const { WebSocket } = require('ws')
 const { address, MAX_FILE, mediaType, normalize, POSITIONS } = require('./protocol')
 const { startRelay } = require('./relay')
 const { connectDiscord } = require('./discord')
-const { sendMedia, sendRequest, jsonPost } = require('./send')
+const { sendMedia, sendRequest, sendLink, jsonPost } = require('./send')
 const { checkForUpdate } = require('./updates')
+const { mediaUrl } = require('./media-link')
+const { findPublicRoom } = require('./public-room')
+const { createTray } = require('./tray')
 const tunnelDns = new Resolver({ timeout: 1500, tries: 1 })
 
 let panel, overlay, room, relay, tunnel, publicAddress, closeDiscord, selectedFile
 let hosting = false
 let connectingDiscord = false
-let preferences = {}
+let tray, publicLookup, publicRetry
+let publicMode = false
+let publicUnavailable = false
+let quitting = false
 let muted = false
 let paused = false
 
 const fileAt = name => path.join(__dirname, name)
-const preferencesPath = () => path.join(app.getPath('userData'), 'preferences.json')
 const panelSend = (channel, value) => {
   if (panel && !panel.isDestroyed()) panel.webContents.send(channel, value)
 }
@@ -28,12 +33,17 @@ const overlaySend = (channel, value) => {
 }
 const state = () => ({
   origin: room?.origin || '', connected: !!room?.connected, count: room?.count || 0,
-  hosting: !!relay, publicAddress: publicAddress || '', muted, paused,
+  hosting: !!relay, publicAddress: publicAddress || '', muted, paused, publicMode, publicUnavailable,
   discord: !!closeDiscord
 })
 const reportState = () => panelSend('room-state', state())
 
 function disconnect() {
+  publicMode = false
+  publicUnavailable = false
+  publicLookup?.abort()
+  publicLookup = undefined
+  clearTimeout(publicRetry)
   const previous = room
   room = null
   if (previous) {
@@ -46,8 +56,9 @@ function disconnect() {
   reportState()
 }
 
-function connect(origin, key) {
+function connect(origin, key, isPublic = false) {
   disconnect()
+  publicMode = isPublic
   const connection = { origin, key, attempts: 0, count: 0, offset: 0, abort: new AbortController() }
   room = connection
   const events = new URL('/events', origin)
@@ -75,7 +86,7 @@ function connect(origin, key) {
     socket.on('unexpected-response', (request, response) => {
       response.resume()
       refused = [401, 403, 404].includes(response.statusCode)
-      if (room === connection && refused) panelSend('notice', 'Accès refusé. Vérifie l’invitation.')
+      if (room === connection && refused && !isPublic) panelSend('notice', 'Accès refusé. Vérifie l’invitation.')
       request.destroy()
       socket.terminate()
     })
@@ -103,6 +114,10 @@ function connect(origin, key) {
       connection.connected = false
       connection.count = 0
       reportState()
+      if (isPublic) {
+        connection.retry = setTimeout(discoverPublic, 4500)
+        return
+      }
       if (refused) return
       const delay = Math.min(8000, 700 * 2 ** connection.attempts++)
       connection.retry = setTimeout(open, delay)
@@ -110,6 +125,32 @@ function connect(origin, key) {
   }
   open()
   reportState()
+}
+
+async function discoverPublic() {
+  if (!publicMode || quitting || publicLookup) return
+  const lookup = new AbortController()
+  publicLookup = lookup
+  try {
+    const entry = await findPublicRoom(lookup.signal, room?.origin)
+    if (!lookup.signal.aborted) connect(entry.origin, entry.key, true)
+  } catch {
+    if (!lookup.signal.aborted) {
+      publicUnavailable = true
+      publicRetry = setTimeout(discoverPublic, 15_000)
+      reportState()
+    }
+  } finally {
+    if (publicLookup === lookup) publicLookup = undefined
+  }
+}
+
+function joinPublic() {
+  disconnect()
+  publicMode = true
+  void discoverPublic()
+  reportState()
+  return state()
 }
 
 function launchTunnel(origin) {
@@ -228,8 +269,12 @@ function handler(name, callback) {
 
 handler('state', state)
 handler('host', host)
-handler('stop-host', stopHost)
-handler('join', async invite => {
+handler('stop-host', () => { stopHost(); return joinPublic() })
+handler('join-public', () => {
+  if (relay) throw new Error('Ferme le salon que tu héberges avant d’en rejoindre un autre.')
+  return joinPublic()
+})
+handler('join', invite => {
   if (relay) throw new Error('Ferme le salon que tu héberges avant d’en rejoindre un autre.')
   let url
   try { url = new URL(String(invite).trim()) } catch { throw new Error('Colle le lien d’invitation complet.') }
@@ -238,15 +283,11 @@ handler('join', async invite => {
   const origin = address(url.href)
   if (!/^[a-zA-Z0-9_-]{32}$/.test(key)) throw new Error('Le lien d’invitation ne contient pas de code valide.')
   connect(origin, key)
-  preferences.invite = String(invite).trim()
-  await fs.writeFile(preferencesPath(), JSON.stringify(preferences)).catch(() => {})
   return state()
 })
-handler('disconnect', async () => {
+handler('disconnect', () => {
   if (relay) throw new Error('Utilise « Fermer le salon » pour arrêter le partage.')
   disconnect()
-  delete preferences.invite
-  await fs.writeFile(preferencesPath(), JSON.stringify(preferences)).catch(() => {})
 })
 handler('copy-invite', () => {
   if (!relay || !publicAddress) throw new Error('Le lien Internet n’est pas encore prêt.')
@@ -276,7 +317,14 @@ handler('broadcast', async input => {
   const current = room
   const options = normalize(input || {})
   const source = selectedFile
-  if (!source && !options.text) throw new Error('Ajoute un texte ou un fichier.')
+  let link = typeof input?.link === 'string' && input.link.trim()
+  if (!source && !link && typeof input?.text === 'string' && /^https:\/\/\S+$/i.test(input.text.trim())) {
+    link = input.text.trim()
+    options.text = ''
+  }
+  if (source && link) throw new Error('Choisis un fichier ou un lien pour cet envoi.')
+  if (link) return sendLink(current, mediaUrl(link).href, options)
+  if (!source && !options.text) throw new Error('Ajoute un texte, un fichier ou un lien.')
   if (source) return sendMedia(current, source, options, progress => panelSend('upload-progress', progress))
   return sendRequest(current, '/broadcast', jsonPost(options))
 })
@@ -335,7 +383,7 @@ function offerUpdate(window) {
   const installed = app.getVersion()
   void checkForUpdate(installed, {
     async confirm(version) {
-      if (window.isDestroyed()) return false
+      if (window.isDestroyed() || !window.isVisible()) return false
       const { response } = await dialog.showMessageBox(window, {
         type: 'info',
         title: 'Mise à jour de Live-Chat',
@@ -359,7 +407,6 @@ function offerUpdate(window) {
 }
 
 async function start() {
-  preferences = await fs.readFile(preferencesPath(), 'utf8').then(JSON.parse).catch(() => ({}))
   const settings = { contextIsolation: true, sandbox: true, nodeIntegration: false }
   panel = new BrowserWindow({
     width: 1060, height: 810, minWidth: 650, minHeight: 610, show: false,
@@ -382,21 +429,23 @@ async function start() {
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     window.webContents.on('will-navigate', event => event.preventDefault())
   }
-  panel.on('closed', () => {
-    panel = null
-    app.quit()
+  tray = createTray(showPanel, () => app.quit())
+  panel.on('close', event => {
+    if (quitting) return
+    event.preventDefault()
+    panel.hide()
   })
   await Promise.all([panel.loadFile(fileAt('index.html')), overlay.loadFile(fileAt('overlay.html'))])
   panel.show()
   if (app.isPackaged) offerUpdate(panel)
-  if (preferences.invite) {
-    try {
-      const saved = new URL(preferences.invite)
-      const key = saved.hash.slice(1)
-      saved.hash = ''
-      if (/^[a-zA-Z0-9_-]{32}$/.test(key)) connect(address(saved.href), key)
-    } catch {}
-  }
+  joinPublic()
+}
+
+function showPanel() {
+  if (!panel || panel.isDestroyed()) return
+  if (panel.isMinimized()) panel.restore()
+  panel.show()
+  panel.focus()
 }
 
 // Keep the existing profile and invitation when upgrading from the previous name.
@@ -406,16 +455,15 @@ if (!app.commandLine.hasSwitch('user-data-dir')) {
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
-  app.on('second-instance', () => {
-    if (panel?.isMinimized()) panel.restore()
-    panel?.focus()
-  })
+  app.on('second-instance', showPanel)
   app.whenReady().then(start).catch(error => {
     dialog.showErrorBox('Live-Chat', error.message)
     app.quit()
   })
   app.on('before-quit', () => {
-    if (room) disconnect()
+    quitting = true
+    disconnect()
     stopHost()
+    if (tray && !tray.isDestroyed()) tray.destroy()
   })
 }

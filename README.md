@@ -1,17 +1,23 @@
 # Live-Chat
 
-Un salon privé entre amis pour afficher du texte, des vidéos, des GIF et des sons sur les PC Windows connectés.
+Des salons public et privés pour afficher du texte, des vidéos, des GIF et des sons sur les PC Windows connectés.
 
 ## Lancer un salon
 
 1. Sur chaque PC Windows 64 bits, extraire le ZIP entier et ouvrir `Live-Chat.exe`. Le reste du dossier doit rester à côté du fichier exe.
-2. Sur un PC, cliquer sur **Créer un salon**, puis sur **Copier l’invitation** quand le lien est prêt.
-3. Envoyer l’invitation aux amis du groupe. Chacun la colle dans l’application et clique sur **Rejoindre**.
-4. Chaque membre peut envoyer un texte, ajouter un fichier et régler la position, la largeur, la durée, la légende et le volume. Le compteur affiche les PC connectés.
+2. Le **Salon public** se connecte automatiquement au démarrage. Pour discuter entre amis dans un salon privé, cliquer sur **Créer un salon** puis sur **Copier l’invitation**.
+3. Dans un salon privé, chacun colle l’invitation et clique sur **Rejoindre**. Le bouton **Rejoindre le salon public** ramène au salon commun.
+4. Chaque membre peut envoyer un texte, ajouter un fichier ou coller un lien HTTPS direct vers un média. Il peut aussi régler la position, la largeur, la durée, la légende et le volume. Le compteur affiche les PC connectés.
 
-Vous pouvez réduire l’application. Elle affiche les envois sur l’écran principal et laisse les clics à la fenêtre située dessous. **Couper le son** et **Mettre en pause** agissent sur votre PC.
+La croix masque la fenêtre et l’application continue de recevoir. Cliquer sur l’icône **Live-Chat** près de l’horloge pour rouvrir la fenêtre. Pour arrêter réellement l’application, clic droit sur l’icône puis **Quitter Live-Chat**. Les envois s’affichent sur l’écran principal et laissent les clics à la fenêtre située dessous. **Couper le son** et **Mettre en pause** agissent sur votre PC.
 
-Le PC qui crée le salon doit rester allumé et garder l’application ouverte. Le partage Internet se fait via un tunnel temporaire Cloudflare, sans ouvrir de port sur la box. Après fermeture du salon ou redémarrage du tunnel, recopier la nouvelle invitation. [Limites du tunnel Cloudflare](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+Le PC qui crée un salon privé doit rester allumé et garder l’application ouverte ou en arrière-plan. Le partage Internet se fait via un tunnel temporaire Cloudflare, sans ouvrir de port sur la box. Après fermeture du salon privé ou redémarrage de son tunnel, recopier la nouvelle invitation. [Limites du tunnel Cloudflare](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+
+## Salon public
+
+Sur le PC hôte du projet, **npm run room:public** démarre le relais public. Git doit déjà être connecté à GitHub sur ce PC avec accès en écriture à Chilyan8/Live-Chat, et le binaire cloudflared doit être installé comme pour le développement. Le script actualise l’adresse du salon dans la branche `salon-public` quand le tunnel change. Les autres PC retrouvent automatiquement cette adresse.
+
+Le relais public tourne indépendamment de la fenêtre Live-Chat. Le PC hôte doit rester allumé et connecté à Internet. Après un redémarrage du PC, relancer la commande pour remettre le salon en ligne. Les messages du salon sont visibles par l’ensemble de ses participants.
 
 ## Formats et lecture
 
@@ -21,7 +27,9 @@ Le PC qui crée le salon doit rester allumé et garder l’application ouverte. 
 | GIF | GIF |
 | Son | MP3, WAV, OGG, OPUS, M4A |
 
-Limite de 2 Go par fichier et de 45 secondes d’affichage par envoi. Les vidéos courtes tournent en boucle pendant la durée choisie. Les médias sont transférés sans réencodage et conservés temporairement sur le disque du PC hôte. L’affichage est mis en file après le transfert. La vitesse d’envoi dépend de la connexion. Pour un jeu en plein écran exclusif, employer son mode fenêtré sans bordure si la superposition n’apparaît pas.
+Limite de 2 Go par fichier en privé, de 100 Mo dans le salon public et de 45 secondes d’affichage par envoi. Les vidéos courtes tournent en boucle pendant la durée choisie. Les médias sont transférés sans réencodage et conservés temporairement sur le disque du PC hôte. L’affichage est mis en file après le transfert. La vitesse d’envoi dépend de la connexion. Pour un jeu en plein écran exclusif, employer son mode fenêtré sans bordure si la superposition n’apparaît pas.
+
+Le champ **Lien vidéo ou GIF** accepte les URL HTTPS donnant accès au fichier lui-même, par exemple un MP4, un WebM ou un GIF. Le relais récupère le fichier et affiche le média avec les réglages choisis. Pour partager un GIF depuis une page web, copier l’adresse du GIF. Les pages de lecture YouTube et les médias exigeant un compte ne fournissent généralement pas de fichier direct ici.
 
 ## Envoyer depuis Discord
 
@@ -62,7 +70,7 @@ Avec Node.js 24, exécuter `npm ci`, puis `npm start`. Placer la version Windows
 
 Depuis la version 1.2.0, l’application vérifie au démarrage la dernière Release stable de Chilyan8/Live-Chat. Quand une version supérieure contient le ZIP Windows, elle propose **Télécharger** ou **Plus tard**. Le téléchargement s’ouvre dans le navigateur. Les utilisateurs extraient ensuite le nouveau ZIP et lancent son exécutable. Les versions antérieures à 1.2.0 doivent être mises à jour manuellement une fois.
 
-1. Pour une version suivante, augmenter le numéro avec `npm version patch --no-git-tag-version`. Pour publier la 1.2.0 déjà préparée, garder le numéro actuel.
-2. Exécuter `npm run package:win`. Le script crée `dist/v1.2.0/Live-Chat-Windows-x64.zip` pour la 1.2.0 et utilise le dossier correspondant pour les versions suivantes.
-3. Envoyer les modifications du projet sur GitHub. Créer une [Release GitHub](https://github.com/Chilyan8/Live-Chat/releases/new) dont le tag correspond à la version du paquet, par exemple `v1.2.0`.
+1. Pour une version suivante, augmenter le numéro avec `npm version patch --no-git-tag-version`.
+2. Exécuter `npm run package:win`. Le script crée le ZIP dans le dossier de la version, par exemple `dist/v1.3.0/Live-Chat-Windows-x64.zip`.
+3. Envoyer les modifications du projet sur GitHub. Créer une [Release GitHub](https://github.com/Chilyan8/Live-Chat/releases/new) dont le tag correspond à la version du paquet, par exemple `v1.3.0`.
 4. Joindre `Live-Chat-Windows-x64.zip` et publier la Release stable. Conserver ce nom de fichier à chaque publication. [Guide des Releases GitHub](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)

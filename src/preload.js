@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 const commands = [
-  'state', 'host', 'stop-host', 'join', 'disconnect', 'copy-invite', 'copy-webhook',
+  'state', 'host', 'stop-host', 'join', 'join-public', 'disconnect', 'copy-invite', 'copy-webhook',
   'choose-file', 'remove-file', 'broadcast', 'mute', 'pause', 'discord-connect', 'discord-disconnect'
 ]
 const updates = ['room-state', 'notice', 'discord-status', 'upload-progress']

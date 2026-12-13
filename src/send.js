@@ -25,6 +25,18 @@ function jsonPost(body) {
   return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
 }
 
+async function sendLink(room, url, options) {
+  const { id } = await sendRequest(room, '/broadcast/links', jsonPost({ url, options }))
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) throw new Error('Réponse invalide du relais.')
+  const until = Date.now() + 10 * 60_000
+  while (Date.now() < until) {
+    await delay(1500, undefined, { signal: room.abort.signal })
+    const result = await sendRequest(room, '/broadcast/links/' + id, { method: 'GET', retry: true })
+    if (!result.pending) return result
+  }
+  throw new Error('La récupération du lien a pris trop de temps.')
+}
+
 async function sendMedia(room, source, options, report) {
   const file = await fs.open(source.file, 'r')
   let route
@@ -74,4 +86,4 @@ async function sendMedia(room, source, options, report) {
   }
 }
 
-module.exports = { sendMedia, sendRequest, jsonPost }
+module.exports = { sendMedia, sendRequest, sendLink, jsonPost }
