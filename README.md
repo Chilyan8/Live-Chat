@@ -33,6 +33,18 @@ Le champ **Lien vidéo ou GIF** accepte les URL HTTPS donnant accès au fichier 
 
 ## Envoyer depuis Discord
 
+### Salon public Live-Chat
+
+Créer ou utiliser un bot dans le [portail Discord](https://discord.com/developers/applications), activer **Message Content Intent** et ajouter le bot au serveur. Donner au bot accès au salon texte choisi. Sur le PC qui héberge le salon public, lancer cette configuration avec les identifiants du serveur et du salon Discord.
+
+`powershell -NoProfile -File .\scripts\configure-discord-public.ps1 -GuildId ID_SERVEUR -ChannelId ID_SALON`
+
+Le jeton du bot se saisit dans la fenêtre locale et est chiffré par Windows sous le compte de l’hôte. Le script démarre la passerelle en arrière-plan. Après un redémarrage, relancer le salon public puis `npm run discord:public` pour reprendre la réception. Le bot relaie les nouveaux messages du salon configuré, y compris les publications de webhooks. Les liens directs vers des médias s’affichent comme médias. Les liens vers des pages s’affichent comme texte. Les spectateurs rejoignent le salon public dans Live-Chat avec la 1.3.0 ou une version ultérieure.
+
+Un webhook entrant Discord permet de publier dans un salon. La réception des nouveaux messages est assurée par le bot et son accès à **Message Content Intent**. [Documentation Discord](https://docs.discord.com/developers/events/gateway#message-content-intent)
+
+### Salon privé Live-Chat
+
 1. Créer une application et un bot dans le [portail Discord](https://discord.com/developers/applications). Activer **Message Content Intent** dans l’onglet **Bot** et ajouter le bot au serveur avec accès au salon texte dédié. [Configuration du bot Discord](https://docs.discord.com/developers/quick-start/getting-started) · [Message Content Intent](https://docs.discord.com/developers/events/gateway#message-content-intent)
 2. Dans l’application du PC hôte, ouvrir **Discord et webhook**. Renseigner le jeton du bot et l’ID du salon. Avec l’ID d’un webhook Discord, seuls les messages publiés par ce webhook sont relayés. Avec le champ vide, les messages des membres et les publications de webhooks du salon sont relayés.
 3. Publier un texte ou joindre un fichier au message dans ce salon. Pour publier via un webhook Discord, utiliser celui du salon dédié. Le bot récupère la première pièce jointe compatible dans la limite de taille imposée par Discord. Le texte du message devient la légende.

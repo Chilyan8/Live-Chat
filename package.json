@@ -8,6 +8,7 @@
   "scripts": {
     "start": "electron .",
     "room:public": "node scripts/public-room.js",
+    "discord:public": "node scripts/discord-public.js",
     "test": "node --test test/relay.test.js test/updates.test.js test/media-link.test.js",
     "package:win": "node scripts/package-win.mjs"
   },

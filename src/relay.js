@@ -6,7 +6,7 @@ const { tmpdir } = require('node:os')
 const path = require('node:path')
 const { pipeline } = require('node:stream/promises')
 const { WebSocket, WebSocketServer } = require('ws')
-const { FORMATS, MAX_FILE, CHUNK_SIZE, DIRECT_LIMIT, normalize, validMedia } = require('./protocol')
+const { FORMATS, MAX_FILE, PUBLIC_ROOM_FILE_LIMIT, CHUNK_SIZE, DIRECT_LIMIT, normalize, validMedia } = require('./protocol')
 const { openMediaLink, mediaUrl } = require('./media-link')
 
 const newKey = () => randomBytes(24).toString('base64url')
@@ -40,7 +40,7 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
   const shutdown = new AbortController()
   const clips = new Map()
   const links = new Map()
-  const roomLimit = publicRoom ? 100_000_000 : MAX_FILE
+  const roomLimit = publicRoom ? PUBLIC_ROOM_FILE_LIMIT : MAX_FILE
   const clients = new Map()
   let bytes = 0
   let closed = false

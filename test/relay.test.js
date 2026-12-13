@@ -3,7 +3,8 @@ const { test } = require('node:test')
 const { once } = require('node:events')
 const { WebSocket } = require('ws')
 const { startRelay } = require('../src/relay')
-const { parseMessage } = require('../src/discord')
+const { parseMessage, forwardDiscordMessage } = require('../src/discord')
+const { Collection } = require('discord.js')
 const { MAX_FILE, CHUNK_SIZE } = require('../src/protocol')
 
 function client(relay, context) {
@@ -109,4 +110,33 @@ test('Discord peut transmettre les réglages et une légende sur plusieurs ligne
   assert.deepEqual(parseMessage('!ecran 12 40 tc below 50\nSalut !\nDeuxième ligne'), {
     seconds: '12', size: '40', position: 'tc', caption: 'below', volume: '50', text: 'Salut !\nDeuxième ligne'
   })
+})
+
+test('Discord transmet le texte, les pièces jointes média et les liens au même relais', async () => {
+  const signal = new AbortController().signal
+  const sent = []
+  const relay = {
+    publish(options) { sent.push({ text: options.text }) },
+    publishLink(options, url) {
+      if (url === 'https://example.org/page') throw Object.assign(new Error('Page HTML'), { status: 422 })
+      sent.push({ text: options.text, url })
+    }
+  }
+  const message = (content, attachments = [], embeds = []) => ({
+    content, attachments: new Collection(attachments.map((item, index) => [index, item])), embeds
+  })
+  await forwardDiscordMessage(message('Salut depuis Discord !'), relay, signal)
+  for (const name of ['clip.mp4', 'reaction.gif', 'son.ogg']) {
+    const url = 'https://cdn.discordapp.com/attachments/1/2/' + name + '?signature=1'
+    await forwardDiscordMessage(message(name, [{ name, url, size: 1024 }]), relay, signal)
+    assert.deepEqual(sent.at(-1), { text: name, url })
+  }
+  await forwardDiscordMessage(message('Voilà https://example.org/clip.mp4'), relay, signal)
+  assert.deepEqual(sent.at(-1), { text: 'Voilà', url: 'https://example.org/clip.mp4' })
+  await forwardDiscordMessage(message('https://example.org/page'), relay, signal)
+  assert.deepEqual(sent.at(-1), { text: 'https://example.org/page' })
+  assert.deepEqual(sent[0], { text: 'Salut depuis Discord !' })
+  const preview = { image: { url: 'https://example.org/reaction.gif' } }
+  await forwardDiscordMessage(message('https://example.org/page', [], [preview]), relay, signal)
+  assert.deepEqual(sent.at(-1), { text: '', url: 'https://example.org/reaction.gif' })
 })

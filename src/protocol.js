@@ -1,4 +1,5 @@
 const MAX_FILE = 2_000_000_000
+const PUBLIC_ROOM_FILE_LIMIT = 100_000_000
 const CHUNK_SIZE = 4 * 1024 * 1024
 const DIRECT_LIMIT = 64 * 1024 * 1024
 const POSITIONS = ['tl', 'tc', 'tr', 'ml', 'mc', 'mr', 'bl', 'bc', 'br']
@@ -60,4 +61,4 @@ function address(raw) {
   return url.origin
 }
 
-module.exports = { MAX_FILE, CHUNK_SIZE, DIRECT_LIMIT, FORMATS, POSITIONS, normalize, mediaType, validMedia, address }
+module.exports = { MAX_FILE, PUBLIC_ROOM_FILE_LIMIT, CHUNK_SIZE, DIRECT_LIMIT, FORMATS, POSITIONS, normalize, mediaType, validMedia, address }
