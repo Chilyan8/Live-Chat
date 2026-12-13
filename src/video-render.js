@@ -1,0 +1,114 @@
+const { spawn } = require('node:child_process')
+const fs = require('node:fs/promises')
+const path = require('node:path')
+
+const ASPECTS = { wide: [1280, 720], tall: [720, 1280], square: [720, 720] }
+const MAX_PROJECT_SECONDS = 180
+const MAX_CLIPS = 12
+const DEMUXERS = {
+  'video/mp4': 'mov', 'video/webm': 'matroska',
+  'image/gif': 'gif', 'image/png': 'image2', 'image/jpeg': 'image2', 'image/webp': 'image2',
+  'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/ogg': 'ogg', 'audio/mp4': 'mov'
+}
+
+function ffmpegPath() {
+  return process.resourcesPath && !process.defaultApp
+    ? path.join(process.resourcesPath, 'ffmpeg.exe')
+    : require('ffmpeg-static')
+}
+
+function inputArgs(source, { loop = false, seek = 0 } = {}) {
+  const format = DEMUXERS[source.type]
+  if (!format || !path.isAbsolute(source.file)) throw new Error('Ce format ne peut pas être monté.')
+  return [
+    '-protocol_whitelist', 'file', '-threads', '2', '-f', format,
+    ...(format === 'image2' ? ['-pattern_type', 'none', '-framerate', '30', ...(loop ? ['-loop', '1'] : [])] : []),
+    ...(format === 'gif' ? ['-ignore_loop', '1', ...(loop ? ['-stream_loop', '-1'] : [])] : []),
+    ...(seek ? ['-ss', String(seek)] : []),
+    '-i', source.file
+  ]
+}
+
+async function ffmpeg(args, { signal, cwd, progress } = {}) {
+  signal?.throwIfAborted()
+  return new Promise((resolve, reject) => {
+    const processHandle = spawn(ffmpegPath(), ['-hide_banner', '-nostdin', ...args], {
+      windowsHide: true, cwd, signal, stdio: ['ignore', progress ? 'pipe' : 'ignore', 'pipe']
+    })
+    let detail = ''
+    let progressLines = ''
+    processHandle.stderr.on('data', chunk => { detail = (detail + chunk).slice(-18000) })
+    processHandle.stdout?.on('data', chunk => {
+      progressLines += chunk
+      const lines = progressLines.split(/\r?\n/)
+      progressLines = lines.pop()
+      for (const line of lines) {
+        const time = /^out_time_us=(\d+)$/.exec(line)
+        if (time) progress(Number(time[1]) / 1e6)
+      }
+    })
+    let launchError
+    processHandle.once('error', error => { launchError = error })
+    processHandle.once('close', code => {
+      if (launchError?.name === 'AbortError' || signal?.aborted) return reject(new Error('Montage annulé.'))
+      if (launchError) return reject(new Error('Impossible de démarrer le moteur de montage.'))
+      if (code !== 0) return reject(new Error('Impossible de lire ou de convertir ce média.', { cause: detail }))
+      resolve(detail)
+    })
+  })
+}
+
+async function inspectMedia(source, signal) {
+  const detail = await ffmpeg([...inputArgs(source), '-t', '0', '-f', 'null', '-'], { signal })
+  const input = detail.split('Stream mapping:')[0]
+  const time = /Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/.exec(input)
+  const duration = time ? Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]) : 0
+  return {
+    duration,
+    hasAudio: /Stream #0:\d+[^\r\n]*Audio:/.test(input),
+    hasVideo: /Stream #0:\d+[^\r\n]*Video:/.test(input)
+  }
+}
+
+async function renderProject(project, output, { cwd, signal, onProgress }) {
+  const { clips, soundtrack, caption, aspect } = project
+  const total = clips.reduce((seconds, clip) => seconds + clip.seconds, 0)
+  const inputs = []
+  const graph = []
+  const [width, height] = ASPECTS[aspect] || [1280, 1280]
+  const ratio = ASPECTS[aspect] ? `min(${width}/iw,${height}/ih)` : 'min(1,1280/max(iw,ih))'
+  const scale = `scale='max(2,trunc(iw*${ratio}/2)*2)':'max(2,trunc(ih*${ratio}/2)*2)'`
+  const fit = ASPECTS[aspect] ? `${scale},pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2` : scale
+  for (const [index, clip] of clips.entries()) {
+    const { source, seconds } = clip
+    inputs.push(...inputArgs(source, { loop: source.type.startsWith('image/'), seek: clip.start }))
+    graph.push(`[${index}:v]${fit},setsar=1,format=yuv420p,fps=30,trim=duration=${seconds},setpts=PTS-STARTPTS[v${index}]`)
+    const audio = source.hasAudio
+      ? `[${index}:a]aformat=sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS,volume=${clip.volume / 100},apad`
+      : 'anullsrc=r=48000:cl=stereo'
+    graph.push(`${audio},atrim=duration=${seconds}[a${index}]`)
+  }
+  graph.push(clips.map((_clip, index) => `[v${index}][a${index}]`).join('') + `concat=n=${clips.length}:v=1:a=1[visual][original]`)
+  if (soundtrack) {
+    inputs.push(...inputArgs(soundtrack.source, { seek: soundtrack.start }))
+    const offset = Math.round(soundtrack.offset * 1000)
+    graph.push(`[${clips.length}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=duration=${total - soundtrack.offset},asetpts=PTS-STARTPTS,volume=${soundtrack.volume / 100},adelay=${offset}|${offset}[music]`)
+    graph.push('[original][music]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[audio]')
+  }
+  if (caption) {
+    await fs.copyFile(path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts', 'segoeui.ttf'), path.join(cwd, 'title.ttf'))
+    await fs.writeFile(path.join(cwd, 'caption.txt'), caption.text, 'utf8')
+    graph.push("[visual]drawtext=fontfile=title.ttf:textfile=caption.txt:expansion=none:fontsize=h/24:fontcolor=white:" +
+      "box=1:boxcolor=black@0.68:boxborderw=9:x=(w-tw)/2:y=h*0.79-th/2:" +
+      `enable='between(t,${caption.start},${caption.end})'[captioned]`)
+  }
+  await ffmpeg([
+    '-y', '-loglevel', 'error', '-progress', 'pipe:1', '-filter_complex_threads', '2',
+    ...inputs, '-filter_complex', graph.join(';'),
+    '-map', caption ? '[captioned]' : '[visual]', '-map', soundtrack ? '[audio]' : '[original]',
+    '-t', String(total), '-c:v', 'libx264', '-threads', '4', '-preset', 'veryfast', '-crf', '23',
+    '-maxrate', '3300k', '-bufsize', '5000k', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', output
+  ], { cwd, signal, progress: seconds => onProgress(Math.min(99, Math.floor(100 * seconds / total))) })
+}
+
+module.exports = { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, renderProject }

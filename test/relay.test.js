@@ -83,6 +83,25 @@ test('le relais distingue les clés et rejette un faux média', async context =>
   assert.equal(empty.status, 400)
 })
 
+test('le relais diffuse une image PNG et la sert avec le bon type', async context => {
+  const relay = await startRelay({ publicRoom: true })
+  context.after(() => relay.close())
+  const viewer = client(relay, context)
+  await once(viewer.socket, 'open')
+  const received = once(viewer.socket, 'message')
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLssAAAAASUVORK5CYII=', 'base64')
+  const published = await broadcast(relay, '/broadcast', relay.key, png, 'image/png')
+  assert.equal(published.status, 201)
+  await received
+  const [event] = viewer.events
+  assert.equal(event.kind, 'image')
+  const media = await fetch(relay.origin + '/media/' + event.id)
+  assert.equal(media.headers.get('content-type'), 'image/png')
+  assert.deepEqual(Buffer.from(await media.arrayBuffer()), png)
+  const mismatch = await broadcast(relay, '/broadcast', relay.key, png, 'image/jpeg')
+  assert.equal(mismatch.status, 415)
+})
+
 test('un fichier de plus de 20 Mo est assemblé sur disque avec reprise et lecture partielle', async context => {
   const relay = await startRelay()
   context.after(() => relay.close())

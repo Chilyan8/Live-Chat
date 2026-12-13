@@ -97,17 +97,25 @@
         </details>
       </section>
       <section class="card" aria-labelledby="compose-title">
-        <h2 id="compose-title">À envoyer</h2>
+        <div class="compose-heading">
+          <h2 id="compose-title">À envoyer</h2>
+          <button type="button" class="quiet" id="open-editor">Ouvrir l’éditeur</button>
+        </div>
         <form id="compose">
           <label for="caption-text">Ton texte <output id="length">0 / 240</output></label>
           <textarea id="caption-text" rows="3" maxlength="240" placeholder="Un message seul ou une légende pour ton média"></textarea>
           <div class="file">
             <button id="file" type="button" class="secondary">Ajouter un fichier</button>
-            <span id="file-name">Vidéo, GIF ou son · 2 Go max.</span>
+            <span id="file-name">Image, GIF, vidéo ou son · 2 Go max.</span>
             <button id="remove" type="button" class="quiet" hidden>Retirer</button>
           </div>
+          <div class="file soundtrack" id="soundtrack" hidden>
+            <button type="button" id="soundtrack-add" class="quiet">Ajouter un son</button>
+            <span id="soundtrack-name"></span>
+            <button type="button" id="soundtrack-remove" class="quiet" hidden>Retirer le son</button>
+          </div>
           <div class="media-link">
-            <label for="media-link">Lien vidéo, GIF ou TikTok</label>
+            <label for="media-link">Lien média ou TikTok</label>
             <input id="media-link" type="url" maxlength="3000" placeholder="https://…" autocomplete="off" spellcheck="false">
           </div>
           <div class="options">

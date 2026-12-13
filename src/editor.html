@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src file:; media-src file:; base-uri 'none'; form-action 'none'">
+  <title>Montage · Live-Chat</title>
+  <link rel="stylesheet" href="editor.css">
+  <script defer src="editor.js"></script>
+</head>
+<body>
+  <header class="toolbar">
+    <h1>Montage <span>Live-Chat</span></h1>
+    <div class="actions">
+      <button id="export" type="button" disabled>Exporter en MP4</button>
+      <button id="attach" class="accent" type="button" disabled>Préparer pour le salon</button>
+    </div>
+  </header>
+  <main>
+    <div class="workspace">
+      <section class="viewer" aria-label="Aperçu du montage">
+        <div class="preview-room">
+          <div class="frame" id="frame" data-aspect="wide">
+            <p id="empty">Ajoute une vidéo, une image ou un GIF pour commencer.</p>
+            <div class="media" id="preview"></div>
+            <span class="preview-caption" id="preview-caption" hidden></span>
+          </div>
+        </div>
+        <div class="transport">
+          <button type="button" id="play" disabled>Lire</button>
+          <output id="clock" aria-label="Temps de lecture">0:00.0 / 0:00.0</output>
+          <label for="aspect">Format</label>
+          <select id="aspect">
+            <option value="wide">16:9 horizontal</option>
+            <option value="tall">9:16 vertical</option>
+            <option value="square">1:1 carré</option>
+          </select>
+        </div>
+      </section>
+      <aside class="inspector" aria-label="Réglages du montage">
+        <section>
+          <h2>Clip sélectionné</h2>
+          <p id="clip-name">Sélectionne un clip sur la timeline.</p>
+          <fieldset id="clip-fields" disabled>
+            <div class="fields">
+              <label>Début (s)<input id="clip-start" type="number" step="0.01" min="0"></label>
+              <label>Fin (s)<input id="clip-end" type="number" step="0.01" min="0.1"></label>
+            </div>
+            <label id="volume-field">Volume du clip (%)<input id="clip-volume" type="range" min="0" max="100" value="100"></label>
+          </fieldset>
+        </section>
+        <section>
+          <h2>Piste audio</h2>
+          <div class="actions">
+            <button type="button" id="add-audio">Choisir un son</button>
+            <button type="button" id="remove-audio" hidden>Retirer</button>
+          </div>
+          <p id="audio-name" hidden></p>
+          <fieldset id="audio-fields" hidden>
+            <div class="fields">
+              <label>Début sur la timeline (s)<input id="audio-offset" type="number" value="0" step="0.01" min="0"></label>
+              <label>Début dans le son (s)<input id="audio-start" type="number" value="0" step="0.01" min="0"></label>
+            </div>
+            <label>Volume du son (%)<input id="audio-volume" type="range" min="0" max="100" value="75"></label>
+          </fieldset>
+        </section>
+        <section>
+          <h2>Texte à l’écran</h2>
+          <textarea id="caption" rows="2" maxlength="80" aria-label="Texte à l’écran" placeholder="Écris ton texte…"></textarea>
+          <div class="fields">
+            <label>Apparition (s)<input id="caption-start" type="number" value="0" step="0.01" min="0"></label>
+            <label>Fin (s)<input id="caption-end" type="number" placeholder="Fin du montage" step="0.01" min="0.1"></label>
+          </div>
+        </section>
+      </aside>
+    </div>
+    <section class="timeline" aria-labelledby="timeline-title">
+      <div class="timeline-heading">
+        <h2 id="timeline-title">Timeline</h2>
+        <div class="actions">
+          <button id="import" class="accent" type="button">Ajouter un clip</button>
+          <button id="split" type="button" disabled>Scinder</button>
+          <button id="duplicate" type="button" disabled>Dupliquer</button>
+          <button id="left" type="button" aria-label="Déplacer le clip à gauche" title="Déplacer à gauche" disabled>←</button>
+          <button id="right" type="button" aria-label="Déplacer le clip à droite" title="Déplacer à droite" disabled>→</button>
+          <button id="remove" type="button" disabled>Supprimer</button>
+        </div>
+      </div>
+      <input id="seek" aria-label="Position sur la timeline" type="range" min="0" max="0" step="0.01" value="0" disabled>
+      <div class="track"><span>Clips</span><div id="clips" class="clips"></div></div>
+      <div class="track"><span>Son</span><div class="lane"><div id="audio-bar" class="bar" hidden></div></div></div>
+      <div class="track"><span>Texte</span><div class="lane"><div id="caption-bar" class="bar" hidden></div></div></div>
+    </section>
+  </main>
+  <footer>
+    <output id="status" role="status"></output>
+    <progress id="progress" max="100" aria-label="Progression de l’export" hidden></progress>
+    <button id="cancel" type="button" hidden>Annuler l’export</button>
+  </footer>
+</body>
+</html>

@@ -9,6 +9,9 @@ const FORMATS = {
   'video/mp4': ['video', ['mp4', 'm4v']],
   'video/webm': ['video', ['webm']],
   'image/gif': ['image', ['gif']],
+  'image/png': ['image', ['png']],
+  'image/jpeg': ['image', ['jpg', 'jpeg']],
+  'image/webp': ['image', ['webp']],
   'audio/mpeg': ['audio', ['mp3']],
   'audio/wav': ['audio', ['wav']],
   'audio/ogg': ['audio', ['ogg', 'opus']],
@@ -27,6 +30,9 @@ function validMedia(type, data) {
     case 'audio/mp4': return prefix.slice(4, 8) === 'ftyp'
     case 'video/webm': return data.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
     case 'image/gif': return /^GIF8[79]a/.test(prefix)
+    case 'image/png': return data.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
+    case 'image/jpeg': return data[0] === 255 && data[1] === 216 && data[2] === 255
+    case 'image/webp': return prefix.startsWith('RIFF') && prefix.slice(8, 12) === 'WEBP'
     case 'audio/mpeg': return prefix.startsWith('ID3') || (data[0] === 255 && (data[1] & 224) === 224)
     case 'audio/wav': return prefix.startsWith('RIFF') && prefix.slice(8, 12) === 'WAVE'
     case 'audio/ogg': return prefix.startsWith('OggS')

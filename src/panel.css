@@ -90,3 +90,6 @@ legend { padding: 0 0 5px; }
   .columns { gap: 10px; }
   .options { gap: 12px; }
 }
+.compose-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.compose-heading h2 { margin: 0; }
+.soundtrack { margin-top: 8px; }

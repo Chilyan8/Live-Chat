@@ -7,6 +7,7 @@ import { Arch, build, Platform } from 'electron-builder'
 
 const require = createRequire(import.meta.url)
 const { WINDOWS_ASSET } = require('../src/updates')
+const ffmpeg = require('ffmpeg-static')
 const root = resolve(import.meta.dirname, '..')
 const { productName, version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Utilise un numéro de version stable, par exemple 1.2.0.')
@@ -21,7 +22,7 @@ const [application] = await packager({
   asar: true,
   overwrite: true,
   ignore: /^\/(?:dist|test|vendor|scripts)(?:\/|$)/,
-  extraResource: [join(root, 'vendor', 'cloudflared.exe')]
+  extraResource: [join(root, 'vendor', 'cloudflared.exe'), ffmpeg, ffmpeg + '.LICENSE', ffmpeg + '.README']
 })
 await copyFile(join(root, 'README.md'), join(application, 'LISEZ-MOI.md'))
 const archive = join(dirname(application), WINDOWS_ASSET)

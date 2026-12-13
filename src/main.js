@@ -4,7 +4,7 @@ const fs = require('node:fs/promises')
 const { spawn } = require('node:child_process')
 const { Resolver } = require('node:dns/promises')
 const { WebSocket } = require('ws')
-const { address, MAX_FILE, AVATAR_MAX_LENGTH, mediaType, normalize, normalizeProfile, POSITIONS } = require('./protocol')
+const { address, AVATAR_MAX_LENGTH, FORMATS, PUBLIC_ROOM_FILE_LIMIT, normalize, normalizeProfile, POSITIONS } = require('./protocol')
 const { startRelay } = require('./relay')
 const { connectDiscord } = require('./discord')
 const { sendMedia, sendRequest, sendLink, jsonPost } = require('./send')
@@ -14,6 +14,7 @@ const { mediaUrl } = require('./media-link')
 const { validTikTokPost } = require('./tiktok')
 const { findPublicRoom } = require('./public-room')
 const { createTray } = require('./tray')
+const { createEditor, discardRender, localSource, mediaFilters, renderTemporary } = require('./editor-window')
 const tunnelDns = new Resolver({ timeout: 1500, tries: 1 })
 
 let panel, overlay, room, relay, tunnel, publicAddress, closeDiscord, selectedFile
@@ -33,6 +34,8 @@ let paused = false
 let tiktokFallback
 let profile
 let savingProfile = false
+let sending = false
+let selectedAudio
 
 const fileAt = name => path.join(__dirname, name)
 const profilePath = () => path.join(app.getPath('userData'), 'profile.json')
@@ -48,6 +51,27 @@ const state = () => ({
   discord: !!closeDiscord, update: updateState
 })
 const reportState = () => panelSend('room-state', state())
+
+function setAttachment(source, seconds) {
+  if (sending) throw new Error('Un envoi est déjà en cours.')
+  void discardRender(selectedFile)
+  selectedFile = source
+  selectedAudio = null
+  const attachment = source && {
+    name: path.basename(source.file), size: source.size, kind: FORMATS[source.type][0], seconds
+  }
+  panelSend('attachment', attachment)
+  return attachment
+}
+
+const editor = createEditor({
+  canOpen: () => !quitting && !updateState,
+  onAttach: (source, seconds) => {
+    if (updateState || quitting) throw new Error('La mise à jour est en cours.')
+    setAttachment(source, seconds)
+    showPanel()
+  }
+})
 
 function disconnect() {
   publicMode = false
@@ -369,35 +393,64 @@ handler('copy-webhook', () => {
   clipboard.writeText(JSON.stringify({ url: publicAddress + '/webhook', authorization: 'Bearer ' + relay.webhook }, null, 2))
 })
 handler('choose-file', async () => {
+  if (sending) throw new Error('Un envoi est déjà en cours.')
   const result = await dialog.showOpenDialog(panel, {
     properties: ['openFile'],
-    filters: [{ name: 'Vidéos, GIF et sons', extensions: ['mp4', 'm4v', 'webm', 'gif', 'mp3', 'wav', 'ogg', 'opus', 'm4a'] }]
+    filters: mediaFilters(['video', 'image', 'audio'], 'Vidéos, images, GIF et sons')
   })
   if (result.canceled) return undefined
-  const file = result.filePaths[0]
-  const type = mediaType(file)
-  const stat = await fs.stat(file)
-  if (!type || !stat.isFile() || !stat.size) throw new Error('Choisis un média valide.')
-  if (stat.size > MAX_FILE) throw new Error('Le fichier dépasse 2 Go.')
-  selectedFile = { file, type }
-  return { name: path.basename(file), size: stat.size }
+  return setAttachment(await localSource(result.filePaths[0], ['video', 'image', 'audio']))
 })
-handler('remove-file', () => { selectedFile = null })
+handler('remove-file', () => setAttachment(null))
+handler('choose-soundtrack', async () => {
+  const visual = selectedFile
+  if (sending || FORMATS[visual?.type]?.[0] !== 'image') throw new Error('Choisis une image ou un GIF.')
+  const { canceled, filePaths } = await dialog.showOpenDialog(panel, {
+    properties: ['openFile'], filters: mediaFilters(['audio'], 'Sons')
+  })
+  if (canceled) return undefined
+  const audio = await localSource(filePaths[0], ['audio'])
+  if (selectedFile !== visual || sending) throw new Error('La pièce jointe a changé.')
+  selectedAudio = audio
+  return audio.name
+})
+handler('remove-soundtrack', () => {
+  if (sending) throw new Error('Un envoi est déjà en cours.')
+  selectedAudio = null
+})
+handler('open-editor', () => editor.open())
 handler('broadcast', async input => {
   if (!room?.connected) throw new Error('Connecte-toi à un salon avant l’envoi.')
+  if (sending) throw new Error('Un envoi est déjà en cours.')
   const current = room
   const options = normalize({ ...input, senderName: profile?.name, senderAvatar: profile?.avatar })
   const source = selectedFile
-  let link = typeof input?.link === 'string' && input.link.trim()
+  let link = typeof input?.link === 'string' ? input.link.trim() : ''
   if (!source && !link && typeof input?.text === 'string' && /^https:\/\/\S+$/i.test(input.text.trim())) {
     link = input.text.trim()
     options.text = ''
   }
   if (source && link) throw new Error('Choisis un fichier ou un lien pour cet envoi.')
-  if (link) return sendLink(current, mediaUrl(link).href, options)
-  if (!source && !options.text) throw new Error('Ajoute un texte, un fichier ou un lien.')
-  if (source) return sendMedia(current, source, options, progress => panelSend('upload-progress', progress))
-  return sendRequest(current, '/broadcast', jsonPost(options))
+  if (!source && !link && !options.text) throw new Error('Ajoute un texte, un fichier ou un lien.')
+  sending = true
+  let clip
+  try {
+    if (link) return await sendLink(current, mediaUrl(link).href, options)
+    if (selectedAudio) {
+      clip = await renderTemporary({
+        clips: [{ source, start: 0, seconds: options.seconds, volume: 0 }],
+        soundtrack: { source: selectedAudio, start: 0, offset: 0, volume: 100 }
+      }, { signal: current.abort.signal, onProgress: progress => panelSend('mix-progress', progress) })
+    }
+    if (current === room && publicMode && (clip || source)?.size > PUBLIC_ROOM_FILE_LIMIT) {
+      throw new Error('Le fichier dépasse 100 Mo, la limite du salon public.')
+    }
+    if (source) return await sendMedia(current, clip || source, options, progress => panelSend('upload-progress', progress))
+    return await sendRequest(current, '/broadcast', jsonPost(options))
+  } finally {
+    await discardRender(clip)
+    sending = false
+  }
 })
 handler('mute', () => {
   muted = !muted
@@ -581,6 +634,8 @@ else {
     updateShutdown.abort()
     disconnect()
     stopHost()
+    editor.close()
+    void discardRender(selectedFile)
     if (tray && !tray.isDestroyed()) tray.destroy()
   })
 }

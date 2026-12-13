@@ -13,7 +13,7 @@ function mediaUrl(value) {
     if (typeof value !== 'string' || value.length > 3000) throw new Error()
     url = new URL(value.trim())
   } catch {
-    throw mediaError(400, 'Colle un lien HTTPS valide vers une vidéo ou un GIF.')
+    throw mediaError(400, 'Colle un lien HTTPS valide vers un média.')
   }
   if (url.protocol !== 'https:' || url.username || url.password || url.port ||
       isIP(url.hostname.replace(/^\[|\]$/g, '')) || !url.hostname.includes('.') || url.hostname.endsWith('.')) {
@@ -44,7 +44,7 @@ function get(url, ip, signal) {
         else done(null, ip, 4)
       },
       headers: {
-        Accept: 'video/*, image/gif, audio/*, application/octet-stream',
+        Accept: 'video/*, image/gif, image/png, image/jpeg, image/webp, audio/*, application/octet-stream',
         'User-Agent': 'Live-Chat (https://github.com/Chilyan8/Live-Chat; media link)'
       }
     }, resolve)
@@ -73,7 +73,7 @@ async function openMediaLink(value, { signal } = {}) {
     if (response.statusCode !== 200 || !Object.hasOwn(FORMATS, type) ||
         (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity')) {
       response.destroy()
-      throw mediaError(415, 'Ce lien ne donne pas accès à un fichier vidéo, GIF ou audio compatible.')
+      throw mediaError(415, 'Ce lien ne donne pas accès à une image, une vidéo ou un son compatible.')
     }
     const size = response.headers['content-length'] === undefined ? undefined : Number(response.headers['content-length'])
     return { type, size, response }

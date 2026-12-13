@@ -1,6 +1,6 @@
 # Live-Chat
 
-Des salons public et privés pour afficher du texte, des vidéos, des GIF et des sons sur les PC Windows connectés.
+Des salons public et privés pour afficher du texte, des images, des vidéos, des GIF et des sons sur les PC Windows connectés.
 
 ## Lancer un salon
 
@@ -27,11 +27,23 @@ Le relais public tourne indépendamment de la fenêtre Live-Chat. Le PC hôte do
 |---|---|
 | Vidéo | MP4 (H.264 recommandé), M4V, WebM |
 | GIF | GIF |
+| Image | PNG, JPG, JPEG, WebP |
 | Son | MP3, WAV, OGG, OPUS, M4A |
 
-Limite de 2 Go par fichier en privé, de 100 Mo dans le salon public et de 45 secondes d’affichage par envoi. Les vidéos courtes tournent en boucle pendant la durée choisie. Les médias sont transférés sans réencodage et conservés temporairement sur le disque du PC hôte. L’affichage est mis en file après le transfert. La vitesse d’envoi dépend de la connexion. Pour un jeu en plein écran exclusif, employer son mode fenêtré sans bordure si la superposition n’apparaît pas.
+Limite de 2 Go par fichier en privé, de 100 Mo dans le salon public et de 45 secondes d’affichage par envoi. Les vidéos courtes tournent en boucle pendant la durée choisie. Un média seul est transféré tel quel et conservé temporairement sur le disque du PC hôte. Pour envoyer une image ou un GIF avec un son, choisir le visuel puis **Ajouter un son**. Live-Chat prépare une vidéo sur le PC de l’expéditeur pour que les deux se lancent ensemble chez les destinataires. Le résultat suit la durée et le volume de l’envoi.
 
-Le champ **Lien vidéo, GIF ou TikTok** accepte les URL HTTPS donnant accès à un fichier MP4, WebM ou GIF. Pour TikTok, coller directement le lien de partage de la vidéo, y compris les liens raccourcis. Les vidéos TikTok publiques qui autorisent l’intégration s’affichent avec le lecteur TikTok dans la superposition. Le lecteur prend en charge le réglage muet. Si TikTok refuse la lecture intégrée ou la limite temporairement, le bouton **Ouvrir sur TikTok** donne accès à la publication d’origine. [Lecteur intégré TikTok](https://developers.tiktok.com/docs/en/embed-player)
+Le champ **Lien média ou TikTok** accepte les URL HTTPS donnant accès à un des formats ci-dessus. Pour TikTok, coller directement le lien de partage de la vidéo, y compris les liens raccourcis. Les vidéos TikTok publiques qui autorisent l’intégration s’affichent avec le lecteur TikTok dans la superposition. Le lecteur prend en charge le réglage muet. Si TikTok refuse la lecture intégrée ou la limite temporairement, le bouton **Ouvrir sur TikTok** donne accès à la publication d’origine. [Lecteur intégré TikTok](https://developers.tiktok.com/docs/en/embed-player)
+
+L’affichage est mis en file après le transfert. La vitesse d’envoi dépend de la connexion. Pour un jeu en plein écran exclusif, employer son mode fenêtré sans bordure si la superposition n’apparaît pas.
+
+## Éditeur de montage
+
+1. Cliquer sur **Ouvrir l’éditeur**. Dans cette fenêtre, **Ajouter un clip** importe une vidéo, une image ou un GIF.
+2. Sélectionner un clip sur la timeline pour régler son début et sa fin. Déplacer le curseur de lecture à l’emplacement voulu puis cliquer sur **Scinder**. Les flèches changent l’ordre des clips.
+3. Ajouter une piste audio et du texte, régler leur apparition et choisir un format horizontal, vertical ou carré.
+4. **Exporter en MP4** enregistre un montage de trois minutes maximum. **Préparer pour le salon** charge un montage de 45 secondes maximum dans Live-Chat, puis **Envoyer au salon** le partage.
+
+Le montage et l’aperçu restent sur le PC pendant l’édition. Le rendu utilise le binaire [FFmpeg distribué par ffmpeg-static](https://github.com/eugeneware/ffmpeg-static). Les informations de licence et de provenance accompagnent le binaire dans les archives Windows.
 
 ## Envoyer depuis Discord
 

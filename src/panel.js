@@ -6,7 +6,7 @@ let starting = false
 let attached = false
 let draftAvatar = ''
 
-const fileHint = () => 'Vidéo, GIF ou son · ' + (state.publicMode ? '100 Mo max.' : '2 Go max.')
+const fileHint = () => 'Image, GIF, vidéo ou son · ' + (state.publicMode ? '100 Mo max.' : '2 Go max.')
 
 function showUpdate(update) {
   $('chat-panel').hidden = !!update
@@ -59,6 +59,8 @@ function refresh(next = state) {
   $('mute').setAttribute('aria-pressed', !!state.muted)
   $('pause').setAttribute('aria-pressed', !!state.paused)
   $('send').disabled = !state.connected || sending
+  $('file').disabled = sending || !!$('media-link').value.trim()
+  for (const id of ['remove', 'soundtrack-add', 'soundtrack-remove']) $(id).disabled = sending
 }
 
 async function call(action, ...args) {
@@ -166,25 +168,39 @@ $('webhook').onclick = async () => {
 }
 $('mute').onclick = () => call('mute')
 $('pause').onclick = () => call('pause')
-$('file').onclick = async () => {
-  const result = await call('choose-file')
-  if (!result?.value) return
-  const { name, size } = result.value
-  const unit = size >= 1e9 ? 'gigabyte' : 'megabyte'
-  const formatted = new Intl.NumberFormat('fr-FR', { style: 'unit', unit, maximumFractionDigits: 2 })
-  attached = true
-  $('file-name').textContent = name + ' · ' + formatted.format(size / (unit === 'gigabyte' ? 1e9 : 1e6))
-  $('media-link').disabled = true
-  $('remove').hidden = false
+function showSoundtrack(name) {
+  $('soundtrack-name').textContent = name
+  $('soundtrack-add').textContent = name ? 'Changer le son' : 'Ajouter un son'
+  $('soundtrack-remove').hidden = !name
 }
-$('remove').onclick = async () => {
-  if (!await call('remove-file')) return
-  attached = false
-  $('file-name').textContent = fileHint()
-  $('media-link').disabled = false
-  $('remove').hidden = true
+
+function showAttachment(item) {
+  attached = !!item
+  if (item) {
+    const unit = item.size >= 1e9 ? 'gigabyte' : 'megabyte'
+    const size = new Intl.NumberFormat('fr-FR', { style: 'unit', unit, maximumFractionDigits: 2 })
+      .format(item.size / (unit === 'gigabyte' ? 1e9 : 1e6))
+    $('file-name').textContent = item.name + ' · ' + size
+    $('media-link').value = ''
+    if (item.seconds) $('seconds').value = item.seconds
+  } else $('file-name').textContent = fileHint()
+  $('media-link').disabled = attached
+  $('remove').hidden = !attached
+  $('soundtrack').hidden = item?.kind !== 'image'
+  showSoundtrack('')
+  refresh()
 }
-$('media-link').oninput = () => { $('file').disabled = !!$('media-link').value.trim() }
+$('file').onclick = () => call('choose-file')
+$('remove').onclick = () => call('remove-file')
+$('open-editor').onclick = () => call('open-editor')
+$('soundtrack-add').onclick = async () => {
+  const result = await call('choose-soundtrack')
+  if (result?.value) showSoundtrack(result.value)
+}
+$('soundtrack-remove').onclick = async () => {
+  if (await call('remove-soundtrack')) showSoundtrack('')
+}
+$('media-link').oninput = () => refresh()
 $('caption-text').oninput = () => { $('length').textContent = $('caption-text').value.length + ' / 240' }
 for (const name of ['size', 'volume']) {
   $(name).oninput = () => { $(name + '-label').textContent = $(name).value + ' %' }
@@ -222,6 +238,10 @@ $('discord-stop').onclick = async () => {
   if (await call('discord-disconnect')) $('discord-status').textContent = 'Discord déconnecté.'
 }
 window.desktop.on('room-state', refresh)
+window.desktop.on('attachment', showAttachment)
+window.desktop.on('mix-progress', value => {
+  if (sending) notice('Préparation de l’image et du son… ' + value + ' %')
+})
 window.desktop.on('notice', message => notice(message, true))
 window.desktop.on('tiktok-fallback', available => { $('open-tiktok').hidden = !available })
 window.desktop.on('discord-status', message => { $('discord-status').textContent = message })
