@@ -1,0 +1,112 @@
+const assert = require('node:assert/strict')
+const { test } = require('node:test')
+const { once } = require('node:events')
+const { WebSocket } = require('ws')
+const { startRelay } = require('../src/relay')
+const { parseMessage } = require('../src/discord')
+const { MAX_FILE, CHUNK_SIZE } = require('../src/protocol')
+
+function client(relay, context) {
+  const socket = new WebSocket(relay.origin.replace('http:', 'ws:') + '/events', {
+    headers: { Authorization: 'Bearer ' + relay.key }
+  })
+  const events = []
+  socket.on('message', raw => {
+    const data = JSON.parse(raw)
+    if (data.event) events.push(data.event)
+  })
+  context.after(() => socket.close())
+  return { socket, events }
+}
+
+function broadcast(relay, endpoint, key, body, type = 'application/json') {
+  return fetch(relay.origin + endpoint, {
+    method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': type }, body
+  })
+}
+
+test('deux clients reçoivent les mêmes événements et peuvent télécharger le même GIF', async context => {
+  const relay = await startRelay()
+  context.after(() => relay.close())
+  const first = client(relay, context)
+  const second = client(relay, context)
+  await Promise.all([once(first.socket, 'open'), once(second.socket, 'open')])
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')
+  const options = new URLSearchParams({ text: 'Salut les potes 👋', position: 'tl', caption: 'below', size: '42', seconds: '3' })
+  const received = Promise.all([once(first.socket, 'message'), once(second.socket, 'message')])
+  const result = await broadcast(relay, '/broadcast?' + options, relay.key, gif, 'image/gif')
+  assert.equal(result.status, 201)
+  await received
+  assert.equal(first.events.length, 1)
+  assert.deepEqual(first.events, second.events)
+  const [event] = first.events
+  assert.equal(event.text, options.get('text'))
+  assert.equal(event.position, 'tl')
+  assert.equal(event.caption, 'below')
+  assert.equal(event.size, 42)
+  assert.equal(event.endsAt - event.startAt, 3000)
+  const clip = await fetch(relay.origin + '/media/' + event.id, { headers: { Range: 'bytes=0-5' } })
+  assert.equal(clip.status, 206)
+  assert.equal(await clip.text(), 'GIF89a')
+  const textResult = await broadcast(relay, '/webhook', relay.webhook, JSON.stringify({ text: 'Discord ou autre' }))
+  assert.equal(textResult.status, 201)
+  assert.ok((await textResult.json()).startAt >= event.endsAt)
+})
+
+test('le relais distingue les clés et rejette un faux média', async context => {
+  const relay = await startRelay()
+  context.after(() => relay.close())
+  const secret = await broadcast(relay, '/webhook', relay.key, '{}')
+  assert.equal(secret.status, 401)
+  const media = await broadcast(relay, '/broadcast', relay.key, 'html', 'video/mp4')
+  assert.equal(media.status, 415)
+  const empty = await broadcast(relay, '/broadcast', relay.key, '{}')
+  assert.equal(empty.status, 400)
+})
+
+test('un fichier de plus de 20 Mo est assemblé sur disque avec reprise et lecture partielle', async context => {
+  const relay = await startRelay()
+  context.after(() => relay.close())
+  const size = 6 * CHUNK_SIZE + 12
+  const init = async bytes => broadcast(relay, '/broadcast/uploads', relay.key, JSON.stringify({
+    size: bytes, type: 'video/mp4', options: { text: 'Média volumineux' }
+  }))
+  assert.equal((await init(MAX_FILE + 1)).status, 413)
+  const maximum = await init(MAX_FILE)
+  assert.equal(maximum.status, 201)
+  const maxId = (await maximum.json()).id
+  const auth = { Authorization: 'Bearer ' + relay.key }
+  const cancelled = await fetch(relay.origin + '/broadcast/uploads/' + maxId, { method: 'DELETE', headers: auth })
+  assert.equal(cancelled.status, 200)
+
+  const { id } = await (await init(size)).json()
+  const route = relay.origin + '/broadcast/uploads/' + id
+  const clip = relay.origin + '/media/' + id
+  const put = (offset, body) => fetch(route + '?offset=' + offset, { method: 'PUT', headers: auth, body })
+  const commit = () => fetch(route, { method: 'POST', headers: auth })
+  assert.equal((await commit()).status, 409)
+  assert.equal((await fetch(clip)).status, 404)
+  const chunk = Buffer.alloc(CHUNK_SIZE)
+  chunk.write('ftyp', 4)
+  await (await put(0, chunk)).json()
+  const retry = await (await put(0, chunk)).json()
+  assert.equal(retry.offset, CHUNK_SIZE)
+  for (let offset = CHUNK_SIZE; offset < size; offset += CHUNK_SIZE) {
+    const body = chunk.subarray(0, Math.min(CHUNK_SIZE, size - offset))
+    const received = await (await put(offset, body)).json()
+    assert.equal(received.offset, offset + body.length)
+  }
+  const event = await (await commit()).json()
+  assert.equal(event.fileSize, size)
+  assert.deepEqual(await (await commit()).json(), event)
+  const tail = await fetch(clip, { headers: { Range: 'bytes=-12' } })
+  assert.equal(tail.status, 206)
+  assert.equal(tail.headers.get('content-range'), 'bytes ' + (size - 12) + '-' + (size - 1) + '/' + size)
+  assert.deepEqual(Buffer.from(await tail.arrayBuffer()), chunk.subarray(0, 12))
+})
+
+test('Discord peut transmettre les réglages et une légende sur plusieurs lignes', () => {
+  assert.deepEqual(parseMessage('!ecran 12 40 tc below 50\nSalut !\nDeuxième ligne'), {
+    seconds: '12', size: '40', position: 'tc', caption: 'below', volume: '50', text: 'Salut !\nDeuxième ligne'
+  })
+})

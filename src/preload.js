@@ -1,0 +1,17 @@
+const { contextBridge, ipcRenderer } = require('electron')
+
+const commands = [
+  'state', 'host', 'stop-host', 'join', 'disconnect', 'copy-invite', 'copy-webhook',
+  'choose-file', 'remove-file', 'broadcast', 'mute', 'pause', 'discord-connect', 'discord-disconnect'
+]
+const updates = ['room-state', 'notice', 'discord-status', 'upload-progress']
+
+contextBridge.exposeInMainWorld('desktop', {
+  call(name, ...args) {
+    if (!commands.includes(name)) throw new Error('Action inconnue.')
+    return ipcRenderer.invoke(name, ...args)
+  },
+  on(name, callback) {
+    if (updates.includes(name)) ipcRenderer.on(name, (_event, data) => callback(data))
+  }
+})

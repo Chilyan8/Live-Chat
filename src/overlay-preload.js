@@ -1,0 +1,9 @@
+const { contextBridge, ipcRenderer } = require('electron')
+
+contextBridge.exposeInMainWorld('shows', {
+  show: callback => ipcRenderer.on('show-media', (_event, data) => callback(data)),
+  clear: callback => ipcRenderer.on('clear-shows', () => callback()),
+  mute: callback => ipcRenderer.on('mute-media', (_event, value) => callback(value)),
+  visible: value => ipcRenderer.send('overlay-visible', value),
+  error: () => ipcRenderer.send('overlay-error')
+})

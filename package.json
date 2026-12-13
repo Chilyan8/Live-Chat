@@ -1,0 +1,20 @@
+{
+  "name": "potes-ecran",
+  "version": "1.1.1",
+  "description": "Un salon privé qui affiche les messages et médias de vos amis sur Windows.",
+  "main": "src/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/relay.test.js",
+    "package:win": "electron-packager . PotesEcran --platform=win32 --arch=x64 --out=dist --asar --overwrite --ignore=\"^/(dist|test|vendor)(/|$)\" --extra-resource=vendor/cloudflared.exe"
+  },
+  "dependencies": {
+    "discord.js": "14.28.1",
+    "ws": "8.23.2"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.7.0"
+  }
+}
