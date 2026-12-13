@@ -1,13 +1,14 @@
 {
-  "name": "potes-ecran",
-  "version": "1.1.1",
+  "name": "live-chat",
+  "productName": "Live-Chat",
+  "version": "1.2.0",
   "description": "Un salon privé qui affiche les messages et médias de vos amis sur Windows.",
   "main": "src/main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/relay.test.js",
-    "package:win": "electron-packager . PotesEcran --platform=win32 --arch=x64 --out=dist --asar --overwrite --ignore=\"^/(dist|test|vendor)(/|$)\" --extra-resource=vendor/cloudflared.exe"
+    "test": "node --test test/relay.test.js test/updates.test.js",
+    "package:win": "node scripts/package-win.mjs"
   },
   "dependencies": {
     "discord.js": "14.28.1",

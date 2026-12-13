@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, clipboard, screen } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, clipboard, screen, shell } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs/promises')
 const { spawn } = require('node:child_process')
@@ -8,6 +8,7 @@ const { address, MAX_FILE, mediaType, normalize, POSITIONS } = require('./protoc
 const { startRelay } = require('./relay')
 const { connectDiscord } = require('./discord')
 const { sendMedia, sendRequest, jsonPost } = require('./send')
+const { checkForUpdate } = require('./updates')
 const tunnelDns = new Resolver({ timeout: 1500, tries: 1 })
 
 let panel, overlay, room, relay, tunnel, publicAddress, closeDiscord, selectedFile
@@ -330,12 +331,39 @@ ipcMain.on('overlay-error', event => {
   if (event.sender === overlay?.webContents) panelSend('notice', 'Ce média n’a pas pu être lu sur ce PC.')
 })
 
+function offerUpdate(window) {
+  const installed = app.getVersion()
+  void checkForUpdate(installed, {
+    async confirm(version) {
+      if (window.isDestroyed()) return false
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'info',
+        title: 'Mise à jour de Live-Chat',
+        message: 'La version ' + version + ' est disponible.',
+        detail: 'Version installée · ' + installed + '\nTélécharge le ZIP sur GitHub, extrais-le, puis ouvre Live-Chat.exe dans le nouveau dossier.',
+        buttons: ['Plus tard', 'Télécharger'],
+        defaultId: 1,
+        cancelId: 0,
+        noLink: true
+      })
+      return response === 1 && !window.isDestroyed()
+    },
+    async download(url) {
+      try {
+        await shell.openExternal(url)
+      } catch {
+        if (!window.isDestroyed()) panelSend('notice', 'Impossible d’ouvrir GitHub pour télécharger la mise à jour.')
+      }
+    }
+  }).catch(() => {})
+}
+
 async function start() {
   preferences = await fs.readFile(preferencesPath(), 'utf8').then(JSON.parse).catch(() => ({}))
   const settings = { contextIsolation: true, sandbox: true, nodeIntegration: false }
   panel = new BrowserWindow({
     width: 1060, height: 810, minWidth: 650, minHeight: 610, show: false,
-    title: 'Potes à l’écran', backgroundColor: '#101217', autoHideMenuBar: true,
+    title: 'Live-Chat', backgroundColor: '#101217', autoHideMenuBar: true,
     webPreferences: { ...settings, preload: fileAt('preload.js') }
   })
   overlay = new BrowserWindow({
@@ -360,6 +388,7 @@ async function start() {
   })
   await Promise.all([panel.loadFile(fileAt('index.html')), overlay.loadFile(fileAt('overlay.html'))])
   panel.show()
+  if (app.isPackaged) offerUpdate(panel)
   if (preferences.invite) {
     try {
       const saved = new URL(preferences.invite)
@@ -370,6 +399,11 @@ async function start() {
   }
 }
 
+// Keep the existing profile and invitation when upgrading from the previous name.
+if (!app.commandLine.hasSwitch('user-data-dir')) {
+  app.setPath('userData', path.join(app.getPath('appData'), 'potes-ecran'))
+}
+
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => {
@@ -377,7 +411,7 @@ else {
     panel?.focus()
   })
   app.whenReady().then(start).catch(error => {
-    dialog.showErrorBox('Potes à l’écran', error.message)
+    dialog.showErrorBox('Live-Chat', error.message)
     app.quit()
   })
   app.on('before-quit', () => {

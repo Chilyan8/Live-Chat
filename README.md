@@ -1,10 +1,10 @@
-# Potes à l’écran
+# Live-Chat
 
 Un salon privé entre amis pour afficher du texte, des vidéos, des GIF et des sons sur les PC Windows connectés.
 
 ## Lancer un salon
 
-1. Sur chaque PC Windows 64 bits, extraire le ZIP entier et ouvrir `PotesEcran.exe`. Le reste du dossier doit rester à côté du fichier exe.
+1. Sur chaque PC Windows 64 bits, extraire le ZIP entier et ouvrir `Live-Chat.exe`. Le reste du dossier doit rester à côté du fichier exe.
 2. Sur un PC, cliquer sur **Créer un salon**, puis sur **Copier l’invitation** quand le lien est prêt.
 3. Envoyer l’invitation aux amis du groupe. Chacun la colle dans l’application et clique sur **Rejoindre**.
 4. Chaque membre peut envoyer un texte, ajouter un fichier et régler la position, la largeur, la durée, la légende et le volume. Le compteur affiche les PC connectés.
@@ -57,3 +57,12 @@ Au-delà, utiliser le transfert par morceaux avec le même en-tête d’autorisa
 ## Développer sur Windows
 
 Avec Node.js 24, exécuter `npm ci`, puis `npm start`. Placer la version Windows x64 officielle de [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/) dans `vendor/cloudflared.exe` pour ouvrir un salon Internet. Utiliser `npm test` pour vérifier le relais et `npm run package:win` pour reconstruire le dossier portable.
+
+## Publier une mise à jour
+
+Depuis la version 1.2.0, l’application vérifie au démarrage la dernière Release stable de Chilyan8/Live-Chat. Quand une version supérieure contient le ZIP Windows, elle propose **Télécharger** ou **Plus tard**. Le téléchargement s’ouvre dans le navigateur. Les utilisateurs extraient ensuite le nouveau ZIP et lancent son exécutable. Les versions antérieures à 1.2.0 doivent être mises à jour manuellement une fois.
+
+1. Pour une version suivante, augmenter le numéro avec `npm version patch --no-git-tag-version`. Pour publier la 1.2.0 déjà préparée, garder le numéro actuel.
+2. Exécuter `npm run package:win`. Le script crée `dist/v1.2.0/Live-Chat-Windows-x64.zip` pour la 1.2.0 et utilise le dossier correspondant pour les versions suivantes.
+3. Envoyer les modifications du projet sur GitHub. Créer une [Release GitHub](https://github.com/Chilyan8/Live-Chat/releases/new) dont le tag correspond à la version du paquet, par exemple `v1.2.0`.
+4. Joindre `Live-Chat-Windows-x64.zip` et publier la Release stable. Conserver ce nom de fichier à chaque publication. [Guide des Releases GitHub](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
