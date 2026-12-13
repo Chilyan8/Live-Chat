@@ -85,6 +85,7 @@ $('host').onclick = async () => {
 }
 $('update-retry').onclick = () => call('update-retry')
 $('update-quit').onclick = () => call('update-quit')
+$('open-tiktok').onclick = () => call('open-tiktok')
 $('stop-host').onclick = async () => {
   if (await call('stop-host')) notice('Salon fermé.')
 }
@@ -162,6 +163,7 @@ $('discord-stop').onclick = async () => {
 }
 window.desktop.on('room-state', refresh)
 window.desktop.on('notice', message => notice(message, true))
+window.desktop.on('tiktok-fallback', available => { $('open-tiktok').hidden = !available })
 window.desktop.on('discord-status', message => { $('discord-status').textContent = message })
 window.desktop.on('upload-progress', progress => {
   if (sending) notice(progress === 100 ? 'Fichier transféré. Mise en file…' : 'Transfert du fichier… ' + progress + ' %')

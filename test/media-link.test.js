@@ -3,6 +3,7 @@ const { test } = require('node:test')
 const { mediaUrl, publicIPv4 } = require('../src/media-link')
 const { publicRoomEntry } = require('../src/public-room')
 const { startRelay } = require('../src/relay')
+const { resolveTikTok, validTikTokPost } = require('../src/tiktok')
 
 test('les liens média et le salon public exigent une destination HTTPS publique', () => {
   for (const url of [
@@ -34,4 +35,28 @@ test('les liens passent par le relais et le salon public limite la taille des fi
   assert.equal(oversized.status, 413)
   const privateStatus = await fetch(relay.origin + '/broadcast/links/' + 'a'.repeat(36))
   assert.equal(privateStatus.status, 401)
+})
+
+test('les liens courts TikTok se résolvent vers un post intégrable sans suivre de domaine tiers', async () => {
+  const id = '6718335390845095173'
+  const post = 'https://www.tiktok.com/@scout2015/video/' + id
+  const requests = []
+  const good = async (url, options) => {
+    requests.push(new URL(url))
+    if (new URL(url).hostname === 'vm.tiktok.com') {
+      assert.equal(options.redirect, 'manual')
+      return Response.redirect(post + '?share=1', 302)
+    }
+    return Response.json({ provider_name: 'TikTok', type: 'video', embed_product_id: id })
+  }
+  assert.deepEqual(await resolveTikTok('https://vm.tiktok.com/example/', undefined, good), { id, url: post })
+  assert.equal(validTikTokPost(post, id), true)
+  assert.equal(validTikTokPost(post + '?next=https://example.org', id), false)
+  assert.equal(requests[1].searchParams.get('url'), post)
+  assert.equal(await resolveTikTok('https://example.org/tiktok.mp4', undefined, assert.fail), null)
+  await assert.rejects(resolveTikTok('https://vt.tiktok.com/example/', undefined, async url => {
+    assert.equal(new URL(url).hostname, 'vt.tiktok.com')
+    return Response.redirect('https://example.org/video.mp4', 302)
+  }), /lien de partage/)
+  await assert.rejects(resolveTikTok(post, undefined, async () => new Response(null, { status: 404 })), /accessible/)
 })

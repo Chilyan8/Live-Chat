@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, clipboard, screen } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, clipboard, screen, shell } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs/promises')
 const { spawn } = require('node:child_process')
@@ -11,6 +11,7 @@ const { sendMedia, sendRequest, sendLink, jsonPost } = require('./send')
 const { checkForUpdate, compareVersions } = require('./updates')
 const { installUpdate, newestInstallation } = require('./install-update')
 const { mediaUrl } = require('./media-link')
+const { validTikTokPost } = require('./tiktok')
 const { findPublicRoom } = require('./public-room')
 const { createTray } = require('./tray')
 const tunnelDns = new Resolver({ timeout: 1500, tries: 1 })
@@ -29,6 +30,7 @@ let updateTimer
 const updateShutdown = new AbortController()
 let muted = false
 let paused = false
+let tiktokFallback
 
 const fileAt = name => path.join(__dirname, name)
 const panelSend = (channel, value) => {
@@ -52,6 +54,8 @@ function disconnect() {
   clearTimeout(publicRetry)
   const previous = room
   room = null
+  tiktokFallback = undefined
+  panelSend('tiktok-fallback', false)
   if (previous) {
     previous.abort.abort()
     clearTimeout(previous.retry)
@@ -71,12 +75,14 @@ function connect(origin, key, isPublic = false) {
   events.protocol = events.protocol === 'https:' ? 'wss:' : 'ws:'
 
   function display(event) {
-    if (paused || !event || !['video', 'audio', 'image', 'text'].includes(event.kind)) return
+    if (paused || !event || !['video', 'audio', 'image', 'text', 'tiktok'].includes(event.kind)) return
     if (!/^[a-f0-9-]{36}$/.test(event.id) || !POSITIONS.includes(event.position) ||
         !Number.isFinite(event.startAt) || !Number.isFinite(event.endsAt)) return
+    if (event.kind === 'tiktok' && !validTikTokPost(event.tiktok?.url, event.tiktok?.id)) return
     overlaySend('show-media', {
       id: event.id, kind: event.kind, ...normalize(event),
       fileSize: event.fileSize,
+      tiktok: event.tiktok,
       startAt: event.startAt - connection.offset, endsAt: event.endsAt - connection.offset,
       url: new URL('/media/' + event.id, origin).href
     })
@@ -289,6 +295,9 @@ function handler(name, callback) {
 handler('state', state)
 handler('update-retry', () => { void enforceUpdate() })
 handler('update-quit', () => { setImmediate(() => app.quit()) })
+handler('open-tiktok', async () => {
+  if (tiktokFallback) await shell.openExternal(tiktokFallback)
+})
 handler('host', host)
 handler('stop-host', () => { stopHost(); return joinPublic() })
 handler('join-public', () => {
@@ -396,8 +405,17 @@ ipcMain.on('overlay-visible', (event, visible) => {
     overlay.moveTop()
   } else overlay.hide()
 })
-ipcMain.on('overlay-error', event => {
-  if (event.sender === overlay?.webContents) panelSend('notice', 'Ce média n’a pas pu être lu sur ce PC.')
+ipcMain.on('overlay-error', (event, reason, post) => {
+  if (event.sender !== overlay?.webContents) return
+  if ((reason === 'tiktok-limit' || reason === 'tiktok-playback') && validTikTokPost(post?.url, post?.id)) {
+    tiktokFallback = post.url
+    panelSend('tiktok-fallback', true)
+    panelSend('notice', reason === 'tiktok-limit'
+      ? 'TikTok limite temporairement la lecture intégrée.'
+      : 'Le lecteur TikTok n’a pas pu lancer cette vidéo.')
+    return
+  }
+  panelSend('notice', 'Ce média n’a pas pu être lu sur ce PC.')
 })
 
 function setUpdate(value) {

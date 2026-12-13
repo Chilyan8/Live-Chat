@@ -1,7 +1,7 @@
 {
   "name": "live-chat",
   "productName": "Live-Chat",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "Des salons qui affichent les messages et médias de vos amis sur Windows.",
   "main": "src/main.js",
   "private": true,
@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",
-    "electron": "45.7.0"
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
   }
 }

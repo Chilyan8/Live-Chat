@@ -1,5 +1,6 @@
 const stage = document.getElementById('stage')
 const pending = new Map()
+const TIKTOK_ORIGIN = 'https://www.tiktok.com'
 let active
 let muted = false
 
@@ -26,8 +27,10 @@ function begin(show) {
   if (active) stop(active)
   active = show
   stage.className = event.position
-  stage.replaceChildren(card)
+  if (!card.isConnected) stage.append(card)
+  card.hidden = false
   if (event.kind !== 'audio' || event.text) window.shows.visible(true)
+  if (event.kind === 'tiktok') playTikTok(show)
   if (media instanceof HTMLMediaElement) {
     const seek = () => {
       const elapsed = Math.max(0, Date.now() - event.startAt) / 1000
@@ -41,6 +44,52 @@ function begin(show) {
   }
 }
 
+function tellTikTok(show, type) {
+  show.media.contentWindow?.postMessage({ type, 'x-tiktok-player': true }, TIKTOK_ORIGIN)
+}
+
+function playTikTok(show) {
+  if (active !== show) return
+  if (show.playerError !== undefined) return tiktokError(show, show.playerError)
+  if (!show.ready) return
+  tellTikTok(show, muted || show.event.volume === 0 ? 'mute' : 'unMute')
+  tellTikTok(show, 'play')
+}
+
+function tiktokError(show, code) {
+  if (show.failed) return
+  show.failed = true
+  show.media.remove()
+  show.card.classList.remove('tiktok')
+  show.card.querySelector('.center')?.classList.remove('center')
+  const status = document.createElement('p')
+  status.textContent = 'Lecture TikTok indisponible'
+  show.card.prepend(status)
+  window.shows.error(code === 2005 ? 'tiktok-limit' : 'tiktok-playback', show.event.tiktok)
+}
+
+window.addEventListener('message', message => {
+  if (message.origin !== TIKTOK_ORIGIN || message.data?.['x-tiktok-player'] !== true) return
+  const show = [...pending.values()].find(item =>
+    item.event.kind === 'tiktok' && item.media.contentWindow === message.source
+  )
+  if (!show) return
+  if (message.data.type === 'onPlayerReady') {
+    show.ready = true
+    playTikTok(show)
+  } else if (message.data.type === 'onPlayerError') {
+    const code = Number(message.data.value?.errorCode)
+    if (code === 3002 && active === show && !show.retriedMuted) {
+      show.retriedMuted = true
+      tellTikTok(show, 'mute')
+      tellTikTok(show, 'play')
+    } else {
+      show.playerError = code
+      if (active === show) tiktokError(show, code)
+    }
+  }
+})
+
 function schedule(event) {
   if (event.endsAt <= Date.now() || event.startAt > Date.now() + 240_000 ||
       event.endsAt - event.startAt > 45_000 ||
@@ -50,7 +99,17 @@ function schedule(event) {
   card.style.setProperty('--width', event.size + '%')
   card.style.setProperty('--width-scale', event.size / 100)
   let media
-  if (event.kind !== 'text') {
+  if (event.kind === 'tiktok') {
+    if (!/^\d{16,22}$/.test(event.tiktok?.id)) return
+    card.classList.add('tiktok')
+    card.hidden = true
+    media = document.createElement('iframe')
+    media.title = 'Vidéo TikTok'
+    media.allow = 'autoplay'
+    media.sandbox = 'allow-scripts allow-same-origin'
+    media.src = TIKTOK_ORIGIN + '/player/v1/' + event.tiktok.id + '?embed_from=oembed&controls=0&loop=1&rel=0'
+    card.append(media)
+  } else if (event.kind !== 'text') {
     media = document.createElement(event.kind === 'image' ? 'img' : event.kind)
     if (media instanceof HTMLMediaElement) {
       media.preload = event.fileSize > 64 * 1024 * 1024 ? 'metadata' : 'auto'
@@ -67,13 +126,14 @@ function schedule(event) {
   if (event.text) {
     const caption = document.createElement('p')
     caption.textContent = event.text
-    if (event.caption === 'center' && (event.kind === 'video' || event.kind === 'image')) {
+    if (event.caption === 'center' && ['video', 'image', 'tiktok'].includes(event.kind)) {
       caption.className = 'center'
     }
     card.append(caption)
   }
   const show = { event, card, media }
   pending.set(event.id, show)
+  if (event.kind === 'tiktok') stage.append(card)
   show.start = setTimeout(() => begin(show), Math.max(0, event.startAt - Date.now()))
   show.stop = setTimeout(() => stop(show), event.endsAt - Date.now())
 }
@@ -84,5 +144,8 @@ window.shows.mute(value => {
   muted = value
   for (const { media } of pending.values()) {
     if (media instanceof HTMLMediaElement) media.muted = muted
+  }
+  if (active?.event.kind === 'tiktok' && active.ready) {
+    tellTikTok(active, muted || active.event.volume === 0 ? 'mute' : 'unMute')
   }
 })

@@ -5,5 +5,5 @@ contextBridge.exposeInMainWorld('shows', {
   clear: callback => ipcRenderer.on('clear-shows', () => callback()),
   mute: callback => ipcRenderer.on('mute-media', (_event, value) => callback(value)),
   visible: value => ipcRenderer.send('overlay-visible', value),
-  error: () => ipcRenderer.send('overlay-error')
+  error: (reason, post) => ipcRenderer.send('overlay-error', reason, post)
 })

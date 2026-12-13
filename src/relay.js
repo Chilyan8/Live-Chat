@@ -8,6 +8,7 @@ const { pipeline } = require('node:stream/promises')
 const { WebSocket, WebSocketServer } = require('ws')
 const { FORMATS, MAX_FILE, PUBLIC_ROOM_FILE_LIMIT, CHUNK_SIZE, DIRECT_LIMIT, normalize, validMedia } = require('./protocol')
 const { openMediaLink, mediaUrl } = require('./media-link')
+const { resolveTikTok } = require('./tiktok')
 const { compareVersions } = require('./updates')
 
 const newKey = () => randomBytes(24).toString('base64url')
@@ -143,9 +144,15 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
   async function completeLink(link, input, url) {
     let response
     try {
-      const source = await openMediaLink(url, { signal: shutdown.signal })
-      response = source.response
-      const result = await publishStream(input, source.type, response, source.size, roomLimit)
+      const tiktok = await resolveTikTok(url, shutdown.signal)
+      let result
+      if (tiktok) {
+        result = publish(input, undefined, tiktok)
+      } else {
+        const source = await openMediaLink(url, { signal: shutdown.signal })
+        response = source.response
+        result = await publishStream(input, source.type, response, source.size, roomLimit)
+      }
       link.result = { id: result.id, startAt: result.startAt }
     } catch (error) {
       link.error = error.status ? error.message : 'Le site n’a pas fourni le média. Vérifie que le lien est accessible.'
@@ -188,21 +195,23 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
     if (++usage.count > 8) throw issue(429, 'Attends un peu avant de renvoyer dans le salon public.')
   }
 
-  function publish(input, file) {
+  function publish(input, file, tiktok) {
     if (closed) throw issue(503, 'Le salon est fermé.')
     const options = normalize(input)
-    if (!file && !options.text) throw issue(400, 'Ajoute un texte ou un fichier.')
+    if (!file && !tiktok && !options.text) throw issue(400, 'Ajoute un texte ou un fichier.')
     const now = Date.now()
     prune(now)
     if (outgoing.length >= 5) throw issue(429, 'La file est pleine. Réessaie dans quelques secondes.')
-    const startAt = Math.max(now + (file ? 1800 : 450), (outgoing.at(-1)?.endsAt || 0) + 180)
+    const preparation = tiktok ? 3200 : file ? 1800 : 450
+    const startAt = Math.max(now + preparation, (outgoing.at(-1)?.endsAt || 0) + 180)
     const event = {
       ...options,
       id: file?.id || randomUUID(),
       startAt,
       endsAt: startAt + options.seconds * 1000,
-      kind: file ? FORMATS[file.type][0] : 'text',
-      fileSize: file?.size
+      kind: tiktok ? 'tiktok' : file ? FORMATS[file.type][0] : 'text',
+      fileSize: file?.size,
+      tiktok
     }
     if (file) {
       file.event = event
