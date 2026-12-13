@@ -1,7 +1,7 @@
 const REPOSITORY = 'Chilyan8/Live-Chat'
 const WINDOWS_ASSET = 'Live-Chat-Windows-x64.zip'
 const LATEST_RELEASE = 'https://api.github.com/repos/' + REPOSITORY + '/releases/latest'
-const AUTOMATIC_UPDATE_VERSION = '1.4.0'
+const AUTOMATIC_UPDATE_VERSION = '1.4.1'
 const MAX_UPDATE_BYTES = 650_000_000
 
 function stableVersion(tag) {

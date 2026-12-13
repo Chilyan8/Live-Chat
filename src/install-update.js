@@ -1,5 +1,5 @@
-const fs = require('node:fs/promises')
-const { createWriteStream } = require('node:fs')
+// Electron treats .asar paths as virtual archives. The installer writes their raw bytes.
+const { promises: fs, createWriteStream } = process.versions.electron ? require('original-fs') : require('node:fs')
 const { createHash } = require('node:crypto')
 const path = require('node:path')
 const { pipeline } = require('node:stream/promises')
