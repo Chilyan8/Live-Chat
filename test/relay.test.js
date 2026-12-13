@@ -7,9 +7,9 @@ const { parseMessage, forwardDiscordMessage } = require('../src/discord')
 const { Collection } = require('discord.js')
 const { MAX_FILE, CHUNK_SIZE } = require('../src/protocol')
 
-function client(relay, context) {
+function client(relay, context, version = '1.4.2') {
   const socket = new WebSocket(relay.origin.replace('http:', 'ws:') + '/events', {
-    headers: { Authorization: 'Bearer ' + relay.key }
+    headers: { Authorization: 'Bearer ' + relay.key, 'X-Live-Chat-Version': version }
   })
   const events = []
   socket.on('message', raw => {
@@ -19,6 +19,24 @@ function client(relay, context) {
   context.after(() => socket.close())
   return { socket, events }
 }
+
+test('un envoi avec pseudo est aussi lisible par les versions sans profil', async context => {
+  const relay = await startRelay({ publicRoom: true })
+  context.after(() => relay.close())
+  const old = client(relay, context)
+  const current = client(relay, context, '1.4.3')
+  await Promise.all([once(old.socket, 'open'), once(current.socket, 'open')])
+  const received = Promise.all([once(old.socket, 'message'), once(current.socket, 'message')])
+  const reply = await broadcast(relay, '/broadcast', relay.key, JSON.stringify({
+    text: 'Salut', senderName: '  Studio 🎧  ', senderAvatar: 'https://example.org/photo.jpg'
+  }))
+  assert.equal(reply.status, 201)
+  await received
+  assert.equal(current.events[0].senderName, 'Studio 🎧')
+  assert.equal(current.events[0].senderAvatar, '')
+  assert.equal(old.events[0].text, 'Salut')
+  assert.equal(old.events[0].senderName, undefined)
+})
 
 function broadcast(relay, endpoint, key, body, type = 'application/json') {
   return fetch(relay.origin + endpoint, {

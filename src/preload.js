@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 const commands = [
   'state', 'host', 'stop-host', 'join', 'join-public', 'disconnect', 'copy-invite', 'copy-webhook',
   'choose-file', 'remove-file', 'broadcast', 'mute', 'pause', 'discord-connect', 'discord-disconnect',
-  'update-retry', 'update-quit', 'open-tiktok'
+  'update-retry', 'update-quit', 'open-tiktok', 'profile-read', 'profile-photo', 'profile-save'
 ]
 const updates = ['room-state', 'notice', 'discord-status', 'upload-progress', 'tiktok-fallback']
 

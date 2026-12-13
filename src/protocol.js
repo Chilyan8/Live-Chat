@@ -3,6 +3,7 @@ const PUBLIC_ROOM_FILE_LIMIT = 100_000_000
 const CHUNK_SIZE = 4 * 1024 * 1024
 const DIRECT_LIMIT = 64 * 1024 * 1024
 const TIKTOK_ID = /^\d{16,22}$/
+const AVATAR_MAX_LENGTH = 3072
 const POSITIONS = ['tl', 'tc', 'tr', 'ml', 'mc', 'mr', 'bl', 'bc', 'br']
 const FORMATS = {
   'video/mp4': ['video', ['mp4', 'm4v']],
@@ -33,6 +34,20 @@ function validMedia(type, data) {
   }
 }
 
+function normalizeProfile(profile) {
+  const name = typeof profile?.name === 'string'
+    ? Array.from(profile.name.normalize('NFC').replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '').trim()).slice(0, 24).join('')
+    : ''
+  if (!name) return null
+  let avatar = ''
+  if (typeof profile.avatar === 'string' && profile.avatar.length <= AVATAR_MAX_LENGTH &&
+      profile.avatar.startsWith('/9j/') && /^[A-Za-z0-9+/]+={0,2}$/.test(profile.avatar)) {
+    const bytes = Buffer.from(profile.avatar, 'base64')
+    if (bytes.toString('base64') === profile.avatar && bytes.at(-2) === 255 && bytes.at(-1) === 217) avatar = profile.avatar
+  }
+  return { name, avatar }
+}
+
 function normalize(input) {
   const number = (value, fallback, min, max) => {
     if (value === undefined || value === null || value === '') return fallback
@@ -40,13 +55,15 @@ function normalize(input) {
     if (!Number.isFinite(parsed)) return fallback
     return Math.max(min, Math.min(max, Math.round(parsed)))
   }
+  const sender = normalizeProfile({ name: input.senderName, avatar: input.senderAvatar })
   return {
     text: typeof input.text === 'string' ? input.text.trim().slice(0, 240) : '',
     position: POSITIONS.includes(input.position) ? input.position : 'br',
     caption: input.caption === 'below' ? 'below' : 'center',
     size: number(input.size, 35, 12, 88),
     seconds: number(input.seconds, 7, 1, 45),
-    volume: number(input.volume, 60, 0, 100)
+    volume: number(input.volume, 60, 0, 100),
+    ...(sender && { senderName: sender.name, senderAvatar: sender.avatar })
   }
 }
 
@@ -62,4 +79,4 @@ function address(raw) {
   return url.origin
 }
 
-module.exports = { MAX_FILE, PUBLIC_ROOM_FILE_LIMIT, CHUNK_SIZE, DIRECT_LIMIT, TIKTOK_ID, FORMATS, POSITIONS, normalize, mediaType, validMedia, address }
+module.exports = { MAX_FILE, PUBLIC_ROOM_FILE_LIMIT, CHUNK_SIZE, DIRECT_LIMIT, TIKTOK_ID, AVATAR_MAX_LENGTH, FORMATS, POSITIONS, normalize, normalizeProfile, mediaType, validMedia, address }

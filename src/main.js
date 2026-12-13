@@ -1,10 +1,10 @@
-const { app, BrowserWindow, dialog, ipcMain, clipboard, screen, shell } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, clipboard, screen, shell, nativeImage } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs/promises')
 const { spawn } = require('node:child_process')
 const { Resolver } = require('node:dns/promises')
 const { WebSocket } = require('ws')
-const { address, MAX_FILE, mediaType, normalize, POSITIONS } = require('./protocol')
+const { address, MAX_FILE, AVATAR_MAX_LENGTH, mediaType, normalize, normalizeProfile, POSITIONS } = require('./protocol')
 const { startRelay } = require('./relay')
 const { connectDiscord } = require('./discord')
 const { sendMedia, sendRequest, sendLink, jsonPost } = require('./send')
@@ -31,8 +31,11 @@ const updateShutdown = new AbortController()
 let muted = false
 let paused = false
 let tiktokFallback
+let profile
+let savingProfile = false
 
 const fileAt = name => path.join(__dirname, name)
+const profilePath = () => path.join(app.getPath('userData'), 'profile.json')
 const panelSend = (channel, value) => {
   if (panel && !panel.isDestroyed()) panel.webContents.send(channel, value)
 }
@@ -92,7 +95,7 @@ function connect(origin, key, isPublic = false) {
     if (room !== connection) return
     const socket = new WebSocket(events, {
       headers: { Authorization: 'Bearer ' + key, 'X-Live-Chat-Version': app.getVersion() },
-      handshakeTimeout: 8000, maxPayload: 16_384
+      handshakeTimeout: 8000, maxPayload: 48 * 1024
     })
     connection.socket = socket
     let refused = false
@@ -283,7 +286,7 @@ function handler(name, callback) {
     if (!panel || event.sender !== panel.webContents || event.senderFrame !== panel.webContents.mainFrame) {
       return { error: 'Action refusée.' }
     }
-    if (updateState && !['state', 'update-retry', 'update-quit'].includes(name)) {
+    if (updateState && !['state', 'profile-read', 'update-retry', 'update-quit'].includes(name)) {
       return { error: 'La mise à jour est en cours.' }
     }
     try { return { value: await callback(...args) } } catch (error) {
@@ -293,6 +296,44 @@ function handler(name, callback) {
 }
 
 handler('state', state)
+handler('profile-read', () => profile)
+handler('profile-photo', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(panel, {
+    properties: ['openFile'],
+    filters: [{ name: 'Photos PNG ou JPEG', extensions: ['png', 'jpg', 'jpeg'] }]
+  })
+  if (canceled) return undefined
+  const file = filePaths[0]
+  if ((await fs.stat(file)).size > 8 * 1024 * 1024) throw new Error('Choisis une photo de 8 Mo maximum.')
+  const image = nativeImage.createFromPath(file)
+  if (image.isEmpty()) throw new Error('Impossible de lire cette photo.')
+  const { width, height } = image.getSize()
+  const side = Math.min(width, height)
+  const square = image.crop({
+    x: Math.floor((width - side) / 2), y: Math.floor((height - side) / 2), width: side, height: side
+  }).resize({ width: 48, height: 48, quality: 'best' })
+  for (const quality of [78, 60, 42]) {
+    const avatar = square.toJPEG(quality).toString('base64')
+    if (avatar.length > 0 && avatar.length <= AVATAR_MAX_LENGTH) return avatar
+  }
+  throw new Error('Impossible de préparer cette photo.')
+})
+handler('profile-save', async input => {
+  const next = normalizeProfile(input)
+  if (!next) throw new Error('Choisis un pseudo.')
+  if (savingProfile) throw new Error('Le profil est déjà en cours d’enregistrement.')
+  savingProfile = true
+  const temporary = profilePath() + '.tmp'
+  try {
+    await fs.mkdir(app.getPath('userData'), { recursive: true })
+    await fs.writeFile(temporary, JSON.stringify(next), 'utf8')
+    await fs.rename(temporary, profilePath())
+    profile = next
+    return profile
+  } finally {
+    savingProfile = false
+  }
+})
 handler('update-retry', () => { void enforceUpdate() })
 handler('update-quit', () => { setImmediate(() => app.quit()) })
 handler('open-tiktok', async () => {
@@ -345,7 +386,7 @@ handler('remove-file', () => { selectedFile = null })
 handler('broadcast', async input => {
   if (!room?.connected) throw new Error('Connecte-toi à un salon avant l’envoi.')
   const current = room
-  const options = normalize(input || {})
+  const options = normalize({ ...input, senderName: profile?.name, senderAvatar: profile?.avatar })
   const source = selectedFile
   let link = typeof input?.link === 'string' && input.link.trim()
   if (!source && !link && typeof input?.text === 'string' && /^https:\/\/\S+$/i.test(input.text.trim())) {
@@ -478,6 +519,7 @@ async function enforceUpdate() {
 }
 
 async function start() {
+  profile = await fs.readFile(profilePath(), 'utf8').then(JSON.parse).then(normalizeProfile).catch(() => null)
   const settings = { contextIsolation: true, sandbox: true, nodeIntegration: false }
   panel = new BrowserWindow({
     width: 1060, height: 810, minWidth: 650, minHeight: 610, show: false,

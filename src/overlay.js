@@ -29,7 +29,7 @@ function begin(show) {
   stage.className = event.position
   if (!card.isConnected) stage.append(card)
   card.hidden = false
-  if (event.kind !== 'audio' || event.text) window.shows.visible(true)
+  if (event.kind !== 'audio' || event.text || event.senderName) window.shows.visible(true)
   if (event.kind === 'tiktok') playTikTok(show)
   if (media instanceof HTMLMediaElement) {
     const seek = () => {
@@ -61,10 +61,10 @@ function tiktokError(show, code) {
   show.failed = true
   show.media.remove()
   show.card.classList.remove('tiktok')
-  show.card.querySelector('.center')?.classList.remove('center')
+  show.content.querySelector('.center')?.classList.remove('center')
   const status = document.createElement('p')
   status.textContent = 'Lecture TikTok indisponible'
-  show.card.prepend(status)
+  show.content.prepend(status)
   window.shows.error(code === 2005 ? 'tiktok-limit' : 'tiktok-playback', show.event.tiktok)
 }
 
@@ -90,6 +90,25 @@ window.addEventListener('message', message => {
   }
 })
 
+function senderBadge(event) {
+  const badge = document.createElement('div')
+  badge.className = 'sender'
+  const avatar = document.createElement('span')
+  avatar.className = 'avatar'
+  avatar.setAttribute('aria-hidden', 'true')
+  if (event.senderAvatar) {
+    const photo = document.createElement('img')
+    photo.alt = ''
+    photo.src = 'data:image/jpeg;base64,' + event.senderAvatar
+    photo.addEventListener('error', () => { avatar.textContent = Array.from(event.senderName)[0].toLocaleUpperCase() })
+    avatar.append(photo)
+  } else avatar.textContent = Array.from(event.senderName)[0].toLocaleUpperCase()
+  const name = document.createElement('strong')
+  name.textContent = event.senderName
+  badge.append(avatar, name)
+  return badge
+}
+
 function schedule(event) {
   if (event.endsAt <= Date.now() || event.startAt > Date.now() + 240_000 ||
       event.endsAt - event.startAt > 45_000 ||
@@ -98,6 +117,10 @@ function schedule(event) {
   card.className = 'show'
   card.style.setProperty('--width', event.size + '%')
   card.style.setProperty('--width-scale', event.size / 100)
+  if (event.senderName) card.append(senderBadge(event))
+  const content = document.createElement('div')
+  content.className = 'show-content'
+  card.append(content)
   let media
   if (event.kind === 'tiktok') {
     if (!/^\d{16,22}$/.test(event.tiktok?.id)) return
@@ -108,7 +131,7 @@ function schedule(event) {
     media.allow = 'autoplay'
     media.sandbox = 'allow-scripts allow-same-origin'
     media.src = TIKTOK_ORIGIN + '/player/v1/' + event.tiktok.id + '?embed_from=oembed&controls=0&loop=1&rel=0'
-    card.append(media)
+    content.append(media)
   } else if (event.kind !== 'text') {
     media = document.createElement(event.kind === 'image' ? 'img' : event.kind)
     if (media instanceof HTMLMediaElement) {
@@ -121,7 +144,7 @@ function schedule(event) {
     }
     media.addEventListener('error', () => { if (pending.has(event.id)) window.shows.error() })
     media.src = event.url
-    card.append(media)
+    content.append(media)
   }
   if (event.text) {
     const caption = document.createElement('p')
@@ -129,9 +152,9 @@ function schedule(event) {
     if (event.caption === 'center' && ['video', 'image', 'tiktok'].includes(event.kind)) {
       caption.className = 'center'
     }
-    card.append(caption)
+    content.append(caption)
   }
-  const show = { event, card, media }
+  const show = { event, card, content, media }
   pending.set(event.id, show)
   if (event.kind === 'tiktok') stage.append(card)
   show.start = setTimeout(() => begin(show), Math.max(0, event.startAt - Date.now()))

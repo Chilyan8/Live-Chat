@@ -48,9 +48,13 @@ async function sendMedia(room, source, options, report) {
     if (size <= CHUNK_SIZE) {
       const { bytesRead } = await file.read(buffer, 0, size, 0)
       if (bytesRead !== size) throw new Error('Le fichier a changé pendant l’envoi.')
-      const query = new URLSearchParams(options)
+      const { senderAvatar, ...parameters } = options
+      const query = new URLSearchParams(parameters)
       return await sendRequest(room, '/broadcast?' + query, {
-        method: 'POST', headers: { 'Content-Type': source.type }, body: buffer
+        method: 'POST', headers: {
+          'Content-Type': source.type,
+          ...(senderAvatar && { 'X-Live-Chat-Avatar': senderAvatar })
+        }, body: buffer
       })
     }
     const { id } = await sendRequest(room, '/broadcast/uploads', jsonPost({ size, type: source.type, options }))

@@ -9,10 +9,20 @@ body { margin: 0; overflow: hidden; background: transparent; font-family: "Segoe
 .tl, .ml, .bl { justify-content: flex-start !important; }
 .tc, .mc, .bc { justify-content: center !important; }
 .show { position: relative; width: var(--width); overflow: hidden; border-radius: 12px; }
+.show-content { position: relative; }
+.sender {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  background: #101016ea;
+}
+.sender .avatar { width: 34px; height: 34px; }
+.sender strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
 .show.tiktok { width: min(var(--width), 43vh); background: #101016; }
 .show iframe { display: block; width: 100%; aspect-ratio: 9 / 16; border: 0; }
 .show[hidden] { display: none; }
-.show video, .show img { width: 100%; max-height: 76vh; display: block; object-fit: contain; }
+.show-content > video, .show-content > img { width: 100%; max-height: 76vh; display: block; object-fit: contain; }
 .show p {
   background: #101016ea; margin: 0; text-align: center; padding: .37em .55em;
   font-weight: 650; font-size: clamp(15px, min(2.4vw, 4vw * var(--width-scale)), 34px);

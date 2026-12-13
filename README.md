@@ -11,6 +11,8 @@ Des salons public et privés pour afficher du texte, des vidéos, des GIF et des
 
 La croix masque la fenêtre et l’application continue de recevoir. Cliquer sur l’icône **Live-Chat** près de l’horloge pour rouvrir la fenêtre. Pour arrêter réellement l’application, clic droit sur l’icône puis **Quitter Live-Chat**. Les envois s’affichent sur l’écran principal et laissent les clics à la fenêtre située dessous. **Couper le son** et **Mettre en pause** agissent sur votre PC.
 
+Dans **Mon profil**, choisir un pseudo et, si souhaité, une photo PNG ou JPEG. Cliquer sur **Enregistrer** pour retrouver le profil au prochain démarrage sur ce PC. Le pseudo et l’avatar rond bordé de vert accompagnent les envois de l’application. Sans photo, Live-Chat affiche l’initiale du pseudo. Le bouton **Modifier** permet de changer le profil.
+
 Le PC qui crée un salon privé doit rester allumé et garder l’application ouverte ou en arrière-plan. Le partage Internet se fait via un tunnel temporaire Cloudflare, sans ouvrir de port sur la box. Après fermeture du salon privé ou redémarrage de son tunnel, recopier la nouvelle invitation. [Limites du tunnel Cloudflare](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
 
 ## Salon public

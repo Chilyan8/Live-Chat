@@ -2,10 +2,11 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Live-Chat</title>
   <link rel="stylesheet" href="panel.css">
+  <link rel="stylesheet" href="avatar.css">
   <script defer src="panel.js"></script>
 </head>
 <body>
@@ -28,6 +29,29 @@
     </section>
     <div id="chat-panel" class="columns">
       <section class="card room" aria-labelledby="room-title">
+        <div class="profile" id="profile" hidden>
+          <div class="profile-heading">
+            <span class="avatar" aria-hidden="true">
+              <img id="profile-image" alt="" hidden>
+              <span id="profile-initial">?</span>
+            </span>
+            <div class="profile-heading-text">
+              <h3>Mon profil</h3>
+              <strong id="profile-display-name" hidden></strong>
+            </div>
+            <button type="button" class="quiet" id="profile-edit" hidden>Modifier</button>
+          </div>
+          <form id="profile-form">
+            <label for="profile-name">Pseudo</label>
+            <input id="profile-name" type="text" maxlength="24" autocomplete="nickname" required>
+            <div class="row">
+              <button type="button" class="quiet" id="profile-photo">Choisir une photo</button>
+              <button type="button" class="quiet" id="profile-remove" hidden>Retirer</button>
+              <button type="submit" class="secondary" id="profile-save">Enregistrer</button>
+            </div>
+          </form>
+          <p id="profile-status" role="status"></p>
+        </div>
         <h2 id="room-title">Salons</h2>
         <div class="row">
           <button id="join-public" class="secondary">Rejoindre le salon public</button>

@@ -4,6 +4,7 @@ let position = 'br'
 let sending = false
 let starting = false
 let attached = false
+let draftAvatar = ''
 
 const fileHint = () => 'Vidéo, GIF ou son · ' + (state.publicMode ? '100 Mo max.' : '2 Go max.')
 
@@ -73,6 +74,65 @@ async function call(action, ...args) {
     return null
   }
 }
+
+function previewProfile() {
+  const image = $('profile-image')
+  if (draftAvatar) image.src = 'data:image/jpeg;base64,' + draftAvatar
+  else image.removeAttribute('src')
+  image.hidden = !draftAvatar
+  $('profile-initial').hidden = !!draftAvatar
+  $('profile-initial').textContent = Array.from($('profile-name').value.trim())[0]?.toLocaleUpperCase() || '?'
+  $('profile-remove').hidden = !draftAvatar
+}
+
+function showProfile(profile) {
+  $('profile').hidden = false
+  $('profile-name').value = profile?.name || ''
+  draftAvatar = profile?.avatar || ''
+  $('profile-display-name').textContent = profile?.name || ''
+  $('profile-display-name').hidden = !profile
+  $('profile-form').hidden = !!profile
+  $('profile-edit').hidden = !profile
+  previewProfile()
+}
+
+$('profile-edit').onclick = () => {
+  $('profile-form').hidden = false
+  $('profile-edit').hidden = true
+  $('profile-status').textContent = ''
+  $('profile-name').focus()
+}
+$('profile-name').oninput = previewProfile
+$('profile-photo').onclick = async () => {
+  $('profile-photo').disabled = true
+  try {
+    const result = await call('profile-photo')
+    if (result?.value) {
+      draftAvatar = result.value
+      previewProfile()
+    }
+  } finally {
+    $('profile-photo').disabled = false
+  }
+}
+$('profile-remove').onclick = () => {
+  draftAvatar = ''
+  previewProfile()
+}
+$('profile-form').onsubmit = async event => {
+  event.preventDefault()
+  $('profile-save').disabled = true
+  try {
+    const result = await call('profile-save', { name: $('profile-name').value, avatar: draftAvatar })
+    if (result?.value) {
+      showProfile(result.value)
+      $('profile-status').textContent = 'Profil enregistré.'
+    }
+  } finally {
+    $('profile-save').disabled = false
+  }
+}
+void call('profile-read').then(result => { if (result) showProfile(result.value) })
 
 $('host').onclick = async () => {
   starting = true

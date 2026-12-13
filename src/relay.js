@@ -52,6 +52,12 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value))
   }
 
+  function eventFor(socket, event) {
+    if (socket.supportsProfile || !event.senderName) return event
+    const { senderName, senderAvatar, ...legacyEvent } = event
+    return legacyEvent
+  }
+
   function prune(now) {
     while (outgoing[0]?.endsAt <= now) outgoing.shift()
     for (const file of clips.values()) {
@@ -218,7 +224,7 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
       file.until = event.endsAt + 30_000
     }
     outgoing.push(event)
-    for (const socket of sockets.clients) send(socket, { event })
+    for (const socket of sockets.clients) send(socket, { event: eventFor(socket, event) })
     return event
   }
 
@@ -318,7 +324,9 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
       const type = (request.headers['content-type'] || '').split(';')[0]
       const result = type === 'application/json'
         ? publish(JSON.parse((await readBody(request, 8192)).toString('utf8')) || {})
-        : await publishStream(Object.fromEntries(url.searchParams), type, request,
+        : await publishStream({
+          ...Object.fromEntries(url.searchParams), senderAvatar: request.headers['x-live-chat-avatar']
+        }, type, request,
           request.headers['content-length'] === undefined ? undefined : Number(request.headers['content-length']), DIRECT_LIMIT)
       return json(201, { id: result.id, startAt: result.startAt })
     } catch (error) {
@@ -348,12 +356,13 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
     }
     sockets.handleUpgrade(request, socket, head, client => {
       client.version = version
+      client.supportsProfile = compareVersions(version, '1.4.3') >= 0
       client.on('error', () => {})
       client.alive = true
       client.on('pong', () => { client.alive = true })
       client.on('close', roster)
       prune(Date.now())
-      send(client, { now: Date.now(), pending: outgoing })
+      send(client, { now: Date.now(), pending: outgoing.map(event => eventFor(client, event)) })
       roster()
     })
   })
