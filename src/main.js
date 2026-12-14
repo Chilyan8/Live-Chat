@@ -4,14 +4,14 @@ const fs = require('node:fs/promises')
 const { spawn } = require('node:child_process')
 const { Resolver } = require('node:dns/promises')
 const { WebSocket } = require('ws')
-const { address, AVATAR_MAX_LENGTH, PUBLIC_ROOM_FILE_LIMIT, normalize, normalizeProfile, POSITIONS } = require('./protocol')
+const { address, AVATAR_MAX_LENGTH, PUBLIC_ROOM_FILE_LIMIT, normalize, normalizeProfile, POSITIONS, videoSeconds } = require('./protocol')
 const { startRelay } = require('./relay')
 const { connectDiscord } = require('./discord')
 const { sendMedia, sendRequest, sendLink, jsonPost } = require('./send')
 const { checkForUpdate, compareVersions } = require('./updates')
 const { installUpdate, newestInstallation } = require('./install-update')
 const { mediaUrl } = require('./media-link')
-const { validTikTokPost } = require('./tiktok')
+const { resolveTikTok, validTikTokPost } = require('./tiktok')
 const { findPublicRoom } = require('./public-room')
 const { createTray } = require('./tray')
 const { createEditor, discardRender, localSource, mediaFilters, renderTemporary } = require('./editor-window')
@@ -54,13 +54,14 @@ const state = () => ({
 })
 const reportState = () => panelSend('room-state', state())
 
-function setAttachment(source, seconds) {
+function setAttachment(source) {
   if (sending) throw new Error('Un envoi est déjà en cours.')
   void discardRender(selectedFile)
   selectedFile = source
   selectedAudio = null
   const attachment = source && {
-    name: path.basename(source.file), size: source.size, kind: LOCAL_FORMATS[source.type][0], seconds
+    name: path.basename(source.file), size: source.size, kind: LOCAL_FORMATS[source.type][0],
+    ...(source.duration && { seconds: videoSeconds(undefined, source.duration) })
   }
   panelSend('attachment', attachment)
   return attachment
@@ -68,9 +69,9 @@ function setAttachment(source, seconds) {
 
 const editor = createEditor({
   canOpen: () => !quitting && !updateState,
-  onAttach: (source, seconds) => {
+  onAttach: source => {
     if (updateState || quitting) throw new Error('La mise à jour est en cours.')
-    setAttachment(source, seconds)
+    setAttachment(source)
     showPanel()
   }
 })
@@ -365,6 +366,7 @@ handler('update-quit', () => { setImmediate(() => app.quit()) })
 handler('open-tiktok', async () => {
   if (tiktokFallback) await shell.openExternal(tiktokFallback)
 })
+handler('probe-tiktok', link => resolveTikTok(link))
 handler('host', host)
 handler('stop-host', () => { stopHost(); return joinPublic() })
 handler('join-public', () => {
@@ -401,7 +403,13 @@ handler('choose-file', async () => {
     filters: mediaFilters(['video', 'image', 'audio'], 'Vidéos, images, GIF et sons')
   })
   if (result.canceled) return undefined
-  return setAttachment(await localSource(result.filePaths[0], ['video', 'image', 'audio']))
+  const source = await localSource(result.filePaths[0], ['video', 'image', 'audio'])
+  if (source.kind === 'video') {
+    const details = await inspectMedia(source, AbortSignal.timeout(12000))
+    if (!details.hasVideo || !details.duration) throw new Error('Impossible de lire la durée de cette vidéo.')
+    Object.assign(source, details)
+  }
+  return setAttachment(source)
 })
 handler('remove-file', () => setAttachment(null))
 handler('choose-soundtrack', async () => {
@@ -437,14 +445,16 @@ handler('broadcast', async input => {
   sending = true
   let clip
   try {
-    if (link) return await sendLink(current, mediaUrl(link).href, options)
+    if (link) return await sendLink(current, mediaUrl(link).href, {
+      ...options, seconds: input.seconds === '' ? undefined : input.seconds,
+      tiktokId: input.tiktokId, tiktokDuration: input.tiktokDuration
+    })
+    if (source?.duration) options.seconds = videoSeconds(input.seconds, source.duration)
     if (source?.type === QUICKTIME) {
       const { signal } = current.abort
       panelSend('movie-progress', 0)
-      const details = await inspectMedia(source, AbortSignal.any([signal, AbortSignal.timeout(15000)]))
-      if (!details.hasVideo || details.duration < .1) throw new Error('Impossible de lire la vidéo MOV.')
       clip = await renderTemporary({
-        clips: [{ source: { ...source, hasAudio: details.hasAudio }, start: 0, seconds: Math.min(options.seconds, details.duration), volume: 100 }]
+        clips: [{ source, start: 0, seconds: options.seconds, volume: 100 }]
       }, { signal, onProgress: progress => panelSend('movie-progress', progress) })
     } else if (selectedAudio) {
       clip = await renderTemporary({

@@ -30,7 +30,7 @@ function numeric(value, min, max) {
   return Math.round(value * 1000) / 1000
 }
 
-function formatProject(input, library, maxSeconds) {
+function formatProject(input, library) {
   if (!Array.isArray(input?.clips) || input.clips.length < 1 || input.clips.length > MAX_CLIPS) {
     throw new Error('Ajoute entre 1 et ' + MAX_CLIPS + ' clips au montage.')
   }
@@ -44,7 +44,7 @@ function formatProject(input, library, maxSeconds) {
     return { source, start, seconds: Math.round((end - start) * 1000) / 1000, volume: numeric(clip.volume, 0, 100) }
   })
   const total = Math.round(clips.reduce((seconds, clip) => seconds + clip.seconds, 0) * 1000) / 1000
-  if (total > maxSeconds) throw new Error('La durée maximale est de ' + maxSeconds + ' secondes.')
+  if (total > MAX_PROJECT_SECONDS) throw new Error('La durée maximale est de ' + MAX_PROJECT_SECONDS + ' secondes.')
   if (!Array.isArray(input.sounds) || input.sounds.length > MAX_SOUNDS) throw new Error('Utilise jusqu’à huit sons.')
   const soundtracks = input.sounds.map(sound => {
     const source = library.get(sound?.id)
@@ -222,7 +222,7 @@ function createEditor({ canOpen, onAttach }) {
   handler('render', async (input, mode) => {
     if (operation || editingLibrary) throw new Error('Une action est déjà en cours.')
     const attach = mode === 'attach'
-    const project = formatProject(input, library, attach ? 45 : MAX_PROJECT_SECONDS)
+    const project = formatProject(input, library)
     const task = new AbortController()
     operation = task
     let rendered
@@ -241,7 +241,9 @@ function createEditor({ canOpen, onAttach }) {
         onProgress: value => { if (!window.isDestroyed()) window.webContents.send('editor-progress', value) }
       })
       if (attach) {
-        onAttach(rendered, Math.max(1, Math.ceil(project.total)))
+        const { duration } = await inspectMedia(rendered, AbortSignal.any([task.signal, AbortSignal.timeout(12000)]))
+        if (!duration) throw new Error('Impossible de déterminer la durée du montage.')
+        onAttach({ ...rendered, duration })
         rendered = undefined
         window.hide()
       } else {

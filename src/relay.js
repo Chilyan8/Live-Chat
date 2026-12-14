@@ -6,10 +6,11 @@ const { tmpdir } = require('node:os')
 const path = require('node:path')
 const { pipeline } = require('node:stream/promises')
 const { WebSocket, WebSocketServer } = require('ws')
-const { FORMATS, MAX_FILE, PUBLIC_ROOM_FILE_LIMIT, CHUNK_SIZE, DIRECT_LIMIT, normalize, validMedia } = require('./protocol')
+const { FORMATS, MAX_FILE, PUBLIC_ROOM_FILE_LIMIT, CHUNK_SIZE, DIRECT_LIMIT, MAX_DISPLAY_SECONDS, normalize, validMedia, videoSeconds } = require('./protocol')
 const { openMediaLink, mediaUrl } = require('./media-link')
 const { resolveTikTok } = require('./tiktok')
 const { compareVersions } = require('./updates')
+const { inspectMedia } = require('./video-render')
 
 const newKey = () => randomBytes(24).toString('base64url')
 const allowed = (request, key) => {
@@ -53,8 +54,11 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
   }
 
   function eventFor(socket, event) {
-    if (socket.supportsProfile || !event.senderName) return event
-    const { senderName, senderAvatar, ...legacyEvent } = event
+    const adjusted = !socket.supportsVideoDuration && event.seconds > MAX_DISPLAY_SECONDS
+      ? { ...event, seconds: MAX_DISPLAY_SECONDS, endsAt: event.startAt + MAX_DISPLAY_SECONDS * 1000 }
+      : event
+    if (socket.supportsProfile || !adjusted.senderName) return adjusted
+    const { senderName, senderAvatar, ...legacyEvent } = adjusted
     return legacyEvent
   }
 
@@ -94,7 +98,7 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
     }
     const id = randomUUID()
     const file = {
-      id, path: path.join(directory, id), type, scope, options: normalize(input),
+      id, path: path.join(directory, id), type, scope, options: input || {},
       size, reserved: size, offset: 0, until: Date.now() + 10 * 60_000
     }
     clips.set(id, file)
@@ -127,6 +131,12 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
       await handle.close()
     }
     if (!validMedia(file.type, prefix.subarray(0, bytesRead))) throw issue(415, 'Format de média non reconnu.')
+    if (FORMATS[file.type][0] === 'video' && file.duration === undefined) {
+      const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(12000)])
+      const details = await inspectMedia({ file: file.path, type: file.type }, signal).catch(() => null)
+      if (!details?.hasVideo || !details.duration) throw issue(415, 'Impossible de déterminer la durée de cette vidéo.')
+      file.duration = details.duration
+    }
     return publish(file.options, file)
   }
 
@@ -204,6 +214,12 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
   function publish(input, file, tiktok) {
     if (closed) throw issue(503, 'Le salon est fermé.')
     const options = normalize(input)
+    if (file?.duration) options.seconds = videoSeconds(input.seconds, file.duration)
+    if (tiktok) {
+      const duration = input.tiktokId === tiktok.id && Number.isFinite(input.tiktokDuration) && input.tiktokDuration > 0
+        ? input.tiktokDuration : MAX_DISPLAY_SECONDS
+      options.seconds = videoSeconds(input.seconds, duration)
+    }
     if (!file && !tiktok && !options.text) throw issue(400, 'Ajoute un texte ou un fichier.')
     const now = Date.now()
     prune(now)
@@ -214,7 +230,7 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
       ...options,
       id: file?.id || randomUUID(),
       startAt,
-      endsAt: startAt + options.seconds * 1000,
+      endsAt: startAt + Math.round(options.seconds * 1000),
       kind: tiktok ? 'tiktok' : file ? FORMATS[file.type][0] : 'text',
       fileSize: file?.size,
       tiktok
@@ -357,6 +373,7 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
     sockets.handleUpgrade(request, socket, head, client => {
       client.version = version
       client.supportsProfile = compareVersions(version, '1.4.3') >= 0
+      client.supportsVideoDuration = compareVersions(version, '1.6.2') >= 0
       client.on('error', () => {})
       client.alive = true
       client.on('pong', () => { client.alive = true })

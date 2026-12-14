@@ -63,11 +63,18 @@ async function inspectMedia(source, signal) {
   const detail = await ffmpeg([...inputArgs(source), '-t', '0', '-f', 'null', '-'], { signal })
   const input = detail.split('Stream mapping:')[0]
   const time = /Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/.exec(input)
-  const duration = time ? Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]) : 0
+  let duration = time ? Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]) : 0
+  const hasVideo = /Stream #0:\d+[^\r\n]*Video:/.test(input)
+  if (!duration && hasVideo && source.type.startsWith('video/')) {
+    await ffmpeg([
+      '-loglevel', 'error', '-progress', 'pipe:1', ...inputArgs(source),
+      '-map', '0:v:0', '-c', 'copy', '-f', 'null', '-'
+    ], { signal, progress: seconds => { duration = Math.max(duration, seconds) } })
+  }
   return {
     duration,
     hasAudio: /Stream #0:\d+[^\r\n]*Audio:/.test(input),
-    hasVideo: /Stream #0:\d+[^\r\n]*Video:/.test(input)
+    hasVideo
   }
 }
 

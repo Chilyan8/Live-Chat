@@ -4,7 +4,7 @@ const commands = [
   'state', 'host', 'stop-host', 'join', 'join-public', 'disconnect', 'copy-invite', 'copy-webhook',
   'choose-file', 'remove-file', 'broadcast', 'mute', 'pause', 'discord-connect', 'discord-disconnect',
   'update-retry', 'update-quit', 'open-tiktok', 'profile-read', 'profile-photo', 'profile-save',
-  'choose-soundtrack', 'remove-soundtrack', 'open-editor'
+  'choose-soundtrack', 'remove-soundtrack', 'open-editor', 'probe-tiktok'
 ]
 const updates = ['room-state', 'notice', 'discord-status', 'upload-progress', 'tiktok-fallback', 'attachment', 'mix-progress', 'movie-progress']
 

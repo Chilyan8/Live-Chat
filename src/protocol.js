@@ -2,6 +2,9 @@ const MAX_FILE = 2_000_000_000
 const PUBLIC_ROOM_FILE_LIMIT = 100_000_000
 const CHUNK_SIZE = 4 * 1024 * 1024
 const DIRECT_LIMIT = 64 * 1024 * 1024
+const MAX_DISPLAY_SECONDS = 45
+// Five queued events must fit into the 32-bit timer range.
+const MAX_VIDEO_SECONDS = Math.floor(0x7fffffff / 5000) - 1
 const TIKTOK_ID = /^\d{16,22}$/
 const AVATAR_MAX_LENGTH = 3072
 const POSITIONS = ['tl', 'tc', 'tr', 'ml', 'mc', 'mr', 'bl', 'bc', 'br']
@@ -54,6 +57,14 @@ function normalizeProfile(profile) {
   return { name, avatar }
 }
 
+function videoSeconds(requested, duration) {
+  const maximum = Math.max(.001, Math.min(MAX_VIDEO_SECONDS, Math.floor(duration * 1000 + 1e-7) / 1000))
+  const value = Number(requested)
+  return Number.isFinite(value) && value > 0
+    ? Math.max(.001, Math.min(maximum, Math.round(value * 1000) / 1000))
+    : maximum
+}
+
 function normalize(input) {
   const number = (value, fallback, min, max) => {
     if (value === undefined || value === null || value === '') return fallback
@@ -67,7 +78,7 @@ function normalize(input) {
     position: POSITIONS.includes(input.position) ? input.position : 'br',
     caption: input.caption === 'below' ? 'below' : 'center',
     size: number(input.size, 35, 12, 88),
-    seconds: number(input.seconds, 7, 1, 45),
+    seconds: number(input.seconds, 7, 1, MAX_DISPLAY_SECONDS),
     volume: number(input.volume, 60, 0, 100),
     ...(sender && { senderName: sender.name, senderAvatar: sender.avatar })
   }
@@ -85,4 +96,4 @@ function address(raw) {
   return url.origin
 }
 
-module.exports = { MAX_FILE, PUBLIC_ROOM_FILE_LIMIT, CHUNK_SIZE, DIRECT_LIMIT, TIKTOK_ID, AVATAR_MAX_LENGTH, FORMATS, POSITIONS, normalize, normalizeProfile, mediaType, validMedia, address }
+module.exports = { MAX_FILE, PUBLIC_ROOM_FILE_LIMIT, CHUNK_SIZE, DIRECT_LIMIT, MAX_DISPLAY_SECONDS, MAX_VIDEO_SECONDS, TIKTOK_ID, AVATAR_MAX_LENGTH, FORMATS, POSITIONS, normalize, normalizeProfile, videoSeconds, mediaType, validMedia, address }

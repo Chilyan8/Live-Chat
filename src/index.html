@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; frame-src https://www.tiktok.com; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Live-Chat</title>
   <link rel="stylesheet" href="panel.css">
@@ -126,7 +126,8 @@
                 <option value="below">Sous le média</option>
               </select>
               <label for="seconds">Durée à l’écran</label>
-              <div class="unit"><input id="seconds" type="number" min="1" max="45" value="7" required><span>s</span></div>
+              <div class="unit"><input id="seconds" type="number" min="1" max="45" value="7" aria-describedby="seconds-hint" required><span>s</span></div>
+              <small id="seconds-hint" hidden></small>
               <label for="size">Largeur à l’écran <output id="size-label">35 %</output></label>
               <input id="size" type="range" min="12" max="88" value="35">
               <label for="volume">Volume <output id="volume-label">60 %</output></label>

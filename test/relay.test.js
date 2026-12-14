@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { once } = require('node:events')
+const { execFileSync } = require('node:child_process')
 const { WebSocket } = require('ws')
 const { startRelay } = require('../src/relay')
 const { parseMessage, forwardDiscordMessage } = require('../src/discord')
@@ -43,6 +44,36 @@ function broadcast(relay, endpoint, key, body, type = 'application/json') {
     method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': type }, body
   })
 }
+
+function makeVideo(seconds) {
+  return execFileSync(require('ffmpeg-static'), [
+    '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:s=64x64:r=25',
+    '-t', String(seconds), '-c:v', 'libx264', '-threads', '1', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'
+  ])
+}
+
+test('une vidéo prend sa durée par défaut et peut seulement être raccourcie', async context => {
+  const relay = await startRelay()
+  context.after(() => relay.close())
+  const old = client(relay, context, '1.6.1')
+  const current = client(relay, context, '1.6.2')
+  await Promise.all([once(old.socket, 'open'), once(current.socket, 'open')])
+  const video = makeVideo(46.24)
+  async function send(query) {
+    const received = Promise.all([once(old.socket, 'message'), once(current.socket, 'message')])
+    const response = await broadcast(relay, '/broadcast' + query, relay.key, video, 'video/mp4')
+    assert.equal(response.status, 201)
+    await received
+    return current.events.at(-1)
+  }
+  const full = await send('')
+  assert.equal(full.endsAt - full.startAt, 46240)
+  assert.equal(old.events[0].endsAt - old.events[0].startAt, 45000)
+  const shortened = await send('?seconds=0.5')
+  assert.equal(shortened.endsAt - shortened.startAt, 500)
+  const oversized = await send('?seconds=70')
+  assert.equal(oversized.endsAt - oversized.startAt, 46240)
+})
 
 test('deux clients reçoivent les mêmes événements et peuvent télécharger le même GIF', async context => {
   const relay = await startRelay()
@@ -124,11 +155,15 @@ test('un fichier de plus de 20 Mo est assemblé sur disque avec reprise et lectu
   const commit = () => fetch(route, { method: 'POST', headers: auth })
   assert.equal((await commit()).status, 409)
   assert.equal((await fetch(clip)).status, 404)
-  const chunk = Buffer.alloc(CHUNK_SIZE)
-  chunk.write('ftyp', 4)
-  await (await put(0, chunk)).json()
-  const retry = await (await put(0, chunk)).json()
+  const video = makeVideo(.4)
+  const firstChunk = Buffer.alloc(CHUNK_SIZE)
+  video.copy(firstChunk)
+  firstChunk.writeUInt32BE(size - video.length, video.length)
+  firstChunk.write('free', video.length + 4)
+  await (await put(0, firstChunk)).json()
+  const retry = await (await put(0, firstChunk)).json()
   assert.equal(retry.offset, CHUNK_SIZE)
+  const chunk = Buffer.alloc(CHUNK_SIZE)
   for (let offset = CHUNK_SIZE; offset < size; offset += CHUNK_SIZE) {
     const body = chunk.subarray(0, Math.min(CHUNK_SIZE, size - offset))
     const received = await (await put(offset, body)).json()

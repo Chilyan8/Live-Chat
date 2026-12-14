@@ -8,25 +8,40 @@ body { margin: 0; overflow: hidden; background: transparent; font-family: "Segoe
 .ml, .mc, .mr { align-items: center !important; }
 .tl, .ml, .bl { justify-content: flex-start !important; }
 .tc, .mc, .bc { justify-content: center !important; }
-.show { position: relative; width: var(--width); overflow: hidden; border-radius: 12px; }
-.show-content { position: relative; }
+.show {
+  --unit: min(1cqw, calc(1.7cqw / var(--aspect, 1)));
+  position: relative; min-width: 0; width: var(--width); overflow: hidden;
+  border-radius: 12px; container-type: inline-size;
+}
+.show.visual { width: min(var(--width), calc(var(--media-height, 72vh) * var(--aspect, 1.7778))); }
+.show.visual:has(p:not(.center)) { --media-height: 65vh; }
+.show-content { position: relative; overflow: hidden; }
 .sender {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 9px;
+  gap: min(10px, calc(1.8 * var(--unit)));
+  padding: min(8px, calc(1.2 * var(--unit))) min(12px, calc(2 * var(--unit)));
   background: #101016ea;
 }
-.sender .avatar { width: 34px; height: 34px; }
-.sender strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
-.show.tiktok { width: min(var(--width), 43vh); background: #101016; }
+.sender .avatar {
+  width: min(46px, calc(8 * var(--unit))); height: min(46px, calc(8 * var(--unit)));
+  border-width: min(3px, calc(.55 * var(--unit))); font-size: min(18px, calc(4.5 * var(--unit)));
+}
+.sender strong {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: min(20px, calc(4.3 * var(--unit)));
+}
+.show.tiktok { --aspect: .5625; background: #101016; }
 .show iframe { display: block; width: 100%; aspect-ratio: 9 / 16; border: 0; }
 .show[hidden] { display: none; }
-.show-content > video, .show-content > img { width: 100%; max-height: 76vh; display: block; object-fit: contain; }
+.show-content > video, .show-content > img { width: 100%; height: auto; display: block; }
 .show p {
   background: #101016ea; margin: 0; text-align: center; padding: .37em .55em;
-  font-weight: 650; font-size: clamp(15px, min(2.4vw, 4vw * var(--width-scale)), 34px);
+  font-weight: 650; font-size: calc(min(34px, calc(5.5 * var(--unit))) * var(--caption-scale, 1));
   white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18vh; overflow: hidden;
 }
-.show p.center { position: absolute; z-index: 1; left: 0; right: 0; top: 50%; transform: translateY(-50%); }
+.show p.center {
+  position: absolute; z-index: 1; left: 0; right: 0; top: 50%;
+  max-height: min(18vh, 100%); transform: translateY(-50%);
+}
 .show audio { display: none; }

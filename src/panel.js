@@ -5,6 +5,13 @@ let sending = false
 let starting = false
 let attached = false
 let draftAvatar = ''
+let videoMaximum
+let attachmentDuration
+let linkProbe
+let linkVideo
+let durationMode = 'standard'
+let standardSeconds = '7'
+const tiktokOrigin = 'https://www.tiktok.com'
 
 const fileHint = () => 'Image, GIF, vidéo ou son · ' + (state.publicMode ? '100 Mo max.' : '2 Go max.')
 
@@ -60,6 +67,8 @@ function refresh(next = state) {
   $('pause').setAttribute('aria-pressed', !!state.paused)
   $('send').disabled = !state.connected || sending
   $('file').disabled = sending || !!$('media-link').value.trim()
+  $('media-link').disabled = sending || attached
+  $('caption-text').readOnly = $('seconds').readOnly = sending
   for (const id of ['remove', 'soundtrack-add', 'soundtrack-remove']) $(id).disabled = sending
 }
 
@@ -174,20 +183,114 @@ function showSoundtrack(name) {
   $('soundtrack-remove').hidden = !name
 }
 
+function currentLink() {
+  const text = $('caption-text').value.trim()
+  return $('media-link').value.trim() || (/^https:\/\/\S+$/i.test(text) ? text : '')
+}
+
+function playerDuration(id, signal) {
+  return new Promise(resolve => {
+    if (signal.aborted) return resolve(null)
+    const frame = document.createElement('iframe')
+    frame.className = 'duration-probe'
+    frame.tabIndex = -1
+    frame.setAttribute('aria-hidden', 'true')
+    frame.sandbox = 'allow-scripts allow-same-origin'
+    frame.allow = 'autoplay'
+    const time = setTimeout(() => finish(null), 8000)
+    function finish(duration) {
+      clearTimeout(time)
+      signal.removeEventListener('abort', abort)
+      window.removeEventListener('message', onMessage)
+      frame.remove()
+      resolve(duration)
+    }
+    const abort = () => finish(null)
+    function onMessage(message) {
+      if (message.origin !== tiktokOrigin || message.source !== frame.contentWindow || message.data?.['x-tiktok-player'] !== true) return
+      if (message.data.type === 'onPlayerReady') {
+        frame.contentWindow.postMessage({ type: 'mute', 'x-tiktok-player': true }, tiktokOrigin)
+        frame.contentWindow.postMessage({ type: 'play', 'x-tiktok-player': true }, tiktokOrigin)
+      }
+      const duration = message.data.value?.duration
+      if (message.data.type === 'onCurrentTime' && Number.isFinite(duration) && duration > 0) finish(duration)
+      else if (message.data.type === 'onPlayerError') finish(null)
+    }
+    signal.addEventListener('abort', abort, { once: true })
+    window.addEventListener('message', onMessage)
+    frame.src = tiktokOrigin + '/player/v1/' + id + '?controls=0&loop=0&rel=0&force_muted=1'
+    document.body.append(frame)
+  })
+}
+
+function updateLinkProbe() {
+  const link = attached ? '' : currentLink()
+  if (link === linkProbe?.link) return
+  linkProbe?.controller.abort()
+  linkVideo = null
+  linkProbe = null
+  const url = URL.canParse(link) && new URL(link)
+  if (url && url.protocol === 'https:' && ['www.tiktok.com', 'tiktok.com', 'm.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com'].includes(url.hostname)) {
+    const controller = new AbortController()
+    linkProbe = {
+      link, controller,
+      done: (async () => {
+        await new Promise(resolve => setTimeout(resolve, 320))
+        if (controller.signal.aborted) return
+        const request = window.desktop.call('probe-tiktok', link).catch(() => null)
+        const result = await request
+        const id = result?.value?.id
+        if (!/^\d{16,22}$/.test(id)) return
+        const duration = await playerDuration(id, controller.signal)
+        if (!duration || controller.signal.aborted) return
+        linkVideo = { id, seconds: Math.max(.001, Math.floor(duration * 1000 + 1e-7) / 1000) }
+        updateDuration()
+      })()
+    }
+  }
+}
+
+function updateDuration(resetVideo = false) {
+  const field = $('seconds')
+  const hint = $('seconds-hint')
+  const hasLink = currentLink()
+  videoMaximum = attachmentDuration || linkVideo?.seconds
+  const newMode = videoMaximum ? 'video' : !attached && hasLink ? 'link' : 'standard'
+  if (durationMode === 'standard' && newMode !== 'standard') standardSeconds = field.value || '7'
+  if (newMode !== durationMode || newMode === 'video' && (resetVideo || +field.max !== videoMaximum)) {
+    const shortened = durationMode === 'link' && linkVideo && field.valueAsNumber > 0
+    field.value = newMode === 'video'
+      ? shortened ? Math.min(field.valueAsNumber, videoMaximum) : videoMaximum
+      : newMode === 'link' ? '' : standardSeconds
+  }
+  durationMode = newMode
+  field.min = newMode === 'standard' ? '1' : '0.001'
+  field.step = newMode === 'standard' ? '1' : 'any'
+  field.max = newMode === 'video' ? videoMaximum : newMode === 'link' ? '' : '45'
+  field.required = newMode !== 'link'
+  field.placeholder = newMode === 'link' ? 'Auto' : ''
+  hint.hidden = newMode === 'standard'
+  hint.textContent = newMode === 'video'
+    ? 'Durée de la vidéo : ' + new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 3 }).format(videoMaximum) + ' s'
+    : 'Vide = durée de la vidéo si disponible.'
+}
+
 function showAttachment(item) {
   attached = !!item
+  attachmentDuration = item?.seconds
   if (item) {
     const unit = item.size >= 1e9 ? 'gigabyte' : 'megabyte'
     const size = new Intl.NumberFormat('fr-FR', { style: 'unit', unit, maximumFractionDigits: 2 })
       .format(item.size / (unit === 'gigabyte' ? 1e9 : 1e6))
     $('file-name').textContent = item.name + ' · ' + size
     $('media-link').value = ''
-    if (item.seconds) $('seconds').value = item.seconds
   } else $('file-name').textContent = fileHint()
   $('media-link').disabled = attached
   $('remove').hidden = !attached
   $('soundtrack').hidden = item?.kind !== 'image'
   showSoundtrack('')
+  updateLinkProbe()
+  updateDuration(true)
   refresh()
 }
 $('file').onclick = () => call('choose-file')
@@ -200,8 +303,19 @@ $('soundtrack-add').onclick = async () => {
 $('soundtrack-remove').onclick = async () => {
   if (await call('remove-soundtrack')) showSoundtrack('')
 }
-$('media-link').oninput = () => refresh()
-$('caption-text').oninput = () => { $('length').textContent = $('caption-text').value.length + ' / 240' }
+$('media-link').oninput = () => {
+  updateLinkProbe()
+  updateDuration()
+  refresh()
+}
+$('seconds').oninput = () => {
+  if (videoMaximum && $('seconds').valueAsNumber > videoMaximum) $('seconds').value = videoMaximum
+}
+$('caption-text').oninput = () => {
+  $('length').textContent = $('caption-text').value.length + ' / 240'
+  updateLinkProbe()
+  updateDuration()
+}
 for (const name of ['size', 'volume']) {
   $(name).oninput = () => { $(name + '-label').textContent = $(name).value + ' %' }
 }
@@ -216,11 +330,14 @@ $('compose').onsubmit = async event => {
   if (sending) return
   sending = true
   refresh()
+  const probe = linkProbe
   const link = $('media-link').value.trim()
-  notice(link ? 'Récupération du média…' : 'Envoi en cours…')
+  notice(!attached && currentLink() ? 'Récupération du média…' : 'Envoi en cours…')
+  await probe?.done
   const result = await call('broadcast', {
     text: $('caption-text').value, link, position, caption: $('caption').value,
-    seconds: $('seconds').value, size: $('size').value, volume: $('volume').value
+    seconds: $('seconds').value, size: $('size').value, volume: $('volume').value,
+    tiktokId: linkVideo?.id, tiktokDuration: linkVideo?.seconds
   })
   if (result) notice('Message ajouté à la file du salon.')
   sending = false

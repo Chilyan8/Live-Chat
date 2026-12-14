@@ -282,8 +282,7 @@ function draw() {
   $('duplicate').disabled ||= clips.length >= maximumClips
   $('caption-fields').disabled = $('aspect').disabled = locked
   $('export').disabled = locked || !total
-  $('attach').disabled = locked || !total || total > 45
-  $('attach').title = total > 45 ? 'Réduis le montage à 45 secondes pour le salon.' : ''
+  $('attach').disabled = locked || !total
   $('progress').hidden = $('cancel').hidden = busy !== 'render'
   position = clamp(position, 0, total)
   drawTracks(total)
