@@ -82,11 +82,19 @@ function makeMoviePreview(source, output, signal) {
   const ratio = 'min(1,min(854/iw,480/ih))'
   return ffmpeg([
     '-y', '-loglevel', 'error', ...inputArgs(source),
-    '-map', '0:v:0', '-map', '0:a:0?',
+    '-map', '0:v:0', '-an',
     '-vf', scaleFilter(ratio) + ',fps=30',
     '-c:v', 'libx264', '-threads', '2', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
     '-crf', '25', '-maxrate', '1800k', '-bufsize', '3600k',
-    '-c:a', 'aac', '-b:a', '96k', '-ac', '2', '-movflags', '+faststart', output
+    '-movflags', '+faststart', output
+  ], { signal })
+}
+
+function makeAudioPreview(source, output, signal) {
+  return ffmpeg([
+    '-y', '-loglevel', 'error', ...inputArgs(source), '-map', '0:a:0',
+    '-af', 'aresample=48000:async=1:first_pts=0',
+    '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', output
   ], { signal })
 }
 
@@ -108,7 +116,7 @@ async function renderProject(project, output, { cwd, signal, onProgress }) {
     const { source, seconds } = clip
     inputs.push(...inputArgs(source, { loop: source.type.startsWith('image/'), seek: clip.start }))
     graph.push(`[${index}:v]${fit},setsar=1,format=yuv420p,fps=30,trim=duration=${seconds},setpts=PTS-STARTPTS[v${index}]`)
-    const audio = source.hasAudio
+    const audio = source.hasAudio && clip.volume > 0
       ? `[${index}:a]aformat=sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS,volume=${clip.volume / 100},apad`
       : 'anullsrc=r=48000:cl=stereo'
     graph.push(`${audio},atrim=duration=${seconds}[a${index}]`)
@@ -120,7 +128,8 @@ async function renderProject(project, output, { cwd, signal, onProgress }) {
       const offset = Math.round(sound.offset * 1000)
       const seconds = Math.min(total - sound.offset, (sound.end ?? Infinity) - sound.start)
       const pad = `[music${index}]`
-      graph.push(`[${clips.length + index}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=duration=${seconds},asetpts=PTS-STARTPTS,volume=${sound.volume / 100},adelay=${offset}|${offset}${pad}`)
+      const timing = sound.source.kind === 'video' ? 'aresample=48000:async=1:first_pts=0,' : ''
+      graph.push(`[${clips.length + index}:a]${timing}aformat=sample_rates=48000:channel_layouts=stereo,atrim=duration=${seconds},asetpts=PTS-STARTPTS,volume=${sound.volume / 100},adelay=${offset}|${offset}${pad}`)
       return pad
     })
     graph.push(`[original]${pads.join('')}amix=inputs=${pads.length + 1}:duration=first:normalize=0,alimiter=limit=0.95[audio]`)
@@ -140,4 +149,4 @@ async function renderProject(project, output, { cwd, signal, onProgress }) {
   ], { cwd, signal, progress: seconds => onProgress(Math.min(99, Math.floor(100 * seconds / total))) })
 }
 
-module.exports = { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, makeMoviePreview, renderProject }
+module.exports = { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, makeMoviePreview, makeAudioPreview, renderProject }

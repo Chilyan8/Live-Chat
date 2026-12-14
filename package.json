@@ -1,7 +1,7 @@
 {
   "name": "live-chat",
   "productName": "Live-Chat",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "Des salons qui affichent les messages et médias de vos amis sur Windows.",
   "main": "src/main.js",
   "private": true,

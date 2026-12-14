@@ -6,9 +6,9 @@ const { randomUUID } = require('node:crypto')
 const { pathToFileURL } = require('node:url')
 const { MAX_FILE, validMedia } = require('./protocol')
 const { QUICKTIME, LOCAL_FORMATS, localMediaType } = require('./local-formats')
-const { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, makeMoviePreview, renderProject } = require('./video-render')
+const { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, makeMoviePreview, makeAudioPreview, renderProject } = require('./video-render')
 const MAX_LIBRARY_ITEMS = 250
-const MAX_SOUNDS = 8
+const MAX_SOUNDS = 24
 
 function mediaFilters(kinds, name) {
   const extensions = Object.values(LOCAL_FORMATS).filter(([kind]) => kinds.includes(kind)).flatMap(([, suffixes]) => suffixes)
@@ -41,14 +41,16 @@ function formatProject(input, library) {
     const limit = source.kind === 'video' ? source.duration : MAX_PROJECT_SECONDS
     const start = numeric(clip.start, 0, limit)
     const end = numeric(clip.end, start + .099, limit + .001)
-    return { source, start, seconds: Math.round((end - start) * 1000) / 1000, volume: numeric(clip.volume, 0, 100) }
+    return { source, start, seconds: Math.round((end - start) * 1000) / 1000, volume: 0 }
   })
   const total = Math.round(clips.reduce((seconds, clip) => seconds + clip.seconds, 0) * 1000) / 1000
   if (total > MAX_PROJECT_SECONDS) throw new Error('La durée maximale est de ' + MAX_PROJECT_SECONDS + ' secondes.')
-  if (!Array.isArray(input.sounds) || input.sounds.length > MAX_SOUNDS) throw new Error('Utilise jusqu’à huit sons.')
+  if (!Array.isArray(input.sounds) || input.sounds.length > MAX_SOUNDS) throw new Error('Limite de ' + MAX_SOUNDS + ' segments audio.')
   const soundtracks = input.sounds.map(sound => {
     const source = library.get(sound?.id)
-    if (source?.kind !== 'audio') throw new Error('Le son sélectionné est introuvable.')
+    if (!source || (source.kind !== 'audio' && !(source.kind === 'video' && source.hasAudio))) {
+      throw new Error('Le son sélectionné est introuvable.')
+    }
     const start = numeric(sound.start, 0, Math.max(0, source.duration - .1))
     return {
       source, start, end: numeric(sound.end, start + .099, source.duration),
@@ -93,12 +95,16 @@ function discardRender(source) {
 function createEditor({ canOpen, onAttach }) {
   const library = new Map()
   const moviePreviews = new Map()
+  const audioPreviews = new Map()
+  const previewShutdown = new AbortController()
   let window, operation, loadedLibrary, editingLibrary
   let previewRoot, preparingPreview
+  let audioQueue = Promise.resolve()
   const previewJobs = new Set()
   const libraryPath = () => path.join(app.getPath('userData'), 'editor-library.json')
   const list = () => [...library].map(([id, source]) => ({
-    id, name: source.name, kind: source.kind, type: source.type, duration: source.duration, url: pathToFileURL(source.file).href
+    id, name: source.name, kind: source.kind, type: source.type, duration: source.duration,
+    hasAudio: source.hasAudio, url: pathToFileURL(source.file).href
   }))
 
   function loadLibrary() {
@@ -152,6 +158,27 @@ function createEditor({ canOpen, onAttach }) {
     await loadLibrary()
     return list()
   })
+  async function cachedPreview(cache, source, extension, prepare) {
+    if (cache.has(source)) return cache.get(source)
+    previewRoot ??= fs.mkdtemp(path.join(app.getPath('temp'), 'live-chat-preview-'))
+    const task = (async () => {
+      const file = path.join(await previewRoot, randomUUID() + extension)
+      try {
+        await prepare(source, file)
+        return pathToFileURL(file).href
+      } catch (error) {
+        await fs.rm(file, { force: true }).catch(() => {})
+        throw error
+      }
+    })()
+    cache.set(source, task)
+    previewJobs.add(task)
+    try { return await task } catch (error) {
+      cache.delete(source)
+      throw error
+    } finally { previewJobs.delete(task) }
+  }
+
   handler('movie-preview', async id => {
     const source = library.get(id)
     if (source?.type !== QUICKTIME) throw new Error('Vidéo MOV introuvable.')
@@ -159,26 +186,22 @@ function createEditor({ canOpen, onAttach }) {
     preparingPreview?.abort()
     const controller = new AbortController()
     preparingPreview = controller
-    previewRoot ??= fs.mkdtemp(path.join(app.getPath('temp'), 'live-chat-mov-'))
-    const task = (async () => {
-      const file = path.join(await previewRoot, randomUUID() + '.mp4')
-      try {
-        await makeMoviePreview(source, file, AbortSignal.any([controller.signal, AbortSignal.timeout(10 * 60_000)]))
-        return pathToFileURL(file).href
-      } catch (error) {
-        await fs.rm(file, { force: true }).catch(() => {})
-        throw error
-      }
-    })()
-    moviePreviews.set(source, task)
-    previewJobs.add(task)
-    try { return await task } catch (error) {
-      moviePreviews.delete(source)
-      throw error
+    try {
+      return await cachedPreview(moviePreviews, source, '.mp4', (item, file) =>
+        makeMoviePreview(item, file, AbortSignal.any([controller.signal, AbortSignal.timeout(10 * 60_000)])))
     } finally {
-      previewJobs.delete(task)
       if (preparingPreview === controller) preparingPreview = undefined
     }
+  })
+  handler('audio-preview', id => {
+    const source = library.get(id)
+    if (source?.kind !== 'video' || !source.hasAudio) throw new Error('Bande-son introuvable.')
+    return cachedPreview(audioPreviews, source, '.m4a', (item, file) => {
+      const task = audioQueue.then(() =>
+        makeAudioPreview(item, file, AbortSignal.any([previewShutdown.signal, AbortSignal.timeout(10 * 60_000)])))
+      audioQueue = task.catch(() => {})
+      return task
+    })
   })
   handler('import', () => editLibrary(async () => {
     const kinds = ['video', 'image', 'audio']
@@ -289,6 +312,7 @@ function createEditor({ canOpen, onAttach }) {
     close() {
       operation?.abort()
       preparingPreview?.abort()
+      previewShutdown.abort()
       window?.destroy()
       if (previewRoot) {
         return Promise.allSettled([...previewJobs]).then(() => previewRoot)
