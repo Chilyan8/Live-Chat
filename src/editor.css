@@ -116,8 +116,16 @@ input[type="range"] { width: 100%; }
 .trim[data-part="start"] { left: 1px; border-radius: 5px 2px 2px 5px; }
 .trim[data-part="end"] { right: 1px; border-radius: 2px 5px 5px 2px; }
 .clips[data-drop="true"], .sound-lane[data-drop="true"] { outline: 2px dashed var(--accent); outline-offset: -2px; }
-.sound-lane { min-height: 23px; height: calc(var(--rows, 1) * 23px); max-height: 92px; overflow-y: auto; }
-.sound-lane .bar { top: calc(var(--row) * 23px); bottom: auto; height: 22px; text-align: left; border: 1px solid #386b5e; }
+.sound-lane { min-height: 34px; height: calc(var(--rows, 1) * 34px); max-height: 136px; overflow-y: auto; }
+.sound-lane .bar {
+  top: calc(var(--row) * 34px); bottom: auto; height: 33px; min-width: 3px; text-align: left;
+  border: 1px solid #386b5e; cursor: grab; touch-action: none;
+}
+.sound-lane .bar[data-moving="true"] { cursor: grabbing; filter: brightness(1.25); z-index: 4; }
+.sound-lane .waveform { position: absolute; inset: auto 0 0; width: 100%; height: 18px; pointer-events: none; }
+.sound-lane .sound-name { display: block; position: absolute; top: 1px; left: 5px; right: 3px; overflow: hidden; text-overflow: ellipsis; }
+.snap { display: flex; align-items: center; gap: 4px; padding: 4px; cursor: pointer; }
+.snap input { accent-color: var(--accent); }
 .sound-lane .bar[data-origin="video"] { background: #2a4359; color: #b7ddfb; border-color: #426b87; }
 .sound-lane::after { top: 0; bottom: 0; }
 .sound-lane .bar[aria-pressed="true"] { border-color: #b7f5d6; }

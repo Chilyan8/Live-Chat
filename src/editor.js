@@ -2,11 +2,12 @@ const $ = id => document.getElementById(id)
 const caption = createCaptionLayer()
 const clips = []
 const sounds = []
+const waveforms = new Map()
 let library = []
 let selected = -1
 let selectedSound
 let position = 0
-let busy, media, visibleClip, frameRequest, startedAt, trimDrag, draggedAsset, editingCaption
+let busy, media, visibleClip, frameRequest, startedAt, trimDrag, soundDrag, draggedAsset, editingCaption
 const maximumClips = 12
 const maximumSounds = 24
 const maximumDuration = 180
@@ -16,6 +17,7 @@ const round = value => Math.round(value * 100) / 100
 const timeline = (index = clips.length) => Math.round(clips.slice(0, index).reduce((sum, clip) => sum + length(clip), 0) * 1000) / 1000
 const valueOf = id => $(id).valueAsNumber
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
+const millis = value => Math.round(value * 1000) / 1000
 const time = value => {
   const tenths = Math.round(value * 10)
   return Math.floor(tenths / 600) + ':' + ((tenths % 600) / 10).toFixed(1).padStart(4, '0')
@@ -94,9 +96,13 @@ function preview() {
   $('empty').hidden = !!clip
   if (media instanceof HTMLVideoElement) sync(media, clip.start + position - timeline(index), 0)
   for (const sound of sounds) {
-    const at = sound.start + position - sound.offset
-    if (sound.player.readyState && position >= sound.offset && at < sound.end) sync(sound.player, at, sound.volume)
-    else sound.player.pause()
+    const elapsed = position - sound.offset
+    const remaining = length(sound) - elapsed
+    if (sound.player.readyState && elapsed >= 0 && remaining > 0) {
+      const fadeIn = sound.fadeIn ? Math.min(1, elapsed / sound.fadeIn) : 1
+      const fadeOut = sound.fadeOut ? Math.min(1, remaining / sound.fadeOut) : 1
+      sync(sound.player, sound.start + elapsed, sound.volume * fadeIn * fadeOut)
+    } else sound.player.pause()
   }
   const title = caption.timing(total)
   const captionVisible = (title && position >= title.start && position < title.end) ||
@@ -178,6 +184,34 @@ function showBar(bar, start, end, total) {
   bar.style.setProperty('--span', 100 * (end - start) / (total || 1) + '%')
 }
 
+function drawSoundBar(button, sound, total) {
+  const start = Math.min(sound.offset, total * .98)
+  const end = Math.min(total, sound.offset + length(sound))
+  showBar(button, start, total ? Math.max(start, end) : 1, total)
+  const data = waveforms.get(sound.id)
+  const last = Math.min(sound.end, sound.start + Math.max(0, total - sound.offset))
+  const key = [data?.peaks?.length || 0, sound.start, millis(last)].join(':')
+  if (button.dataset.waveform === key) return
+  button.dataset.waveform = key
+  const canvas = drawWaveform(data?.peaks, sound.duration, sound.start, last)
+  button.querySelector('canvas')?.remove()
+  button.prepend(canvas)
+}
+
+function prepareWaveform(sound) {
+  if (waveforms.has(sound.id)) return
+  const data = {}
+  waveforms.set(sound.id, data)
+  void window.editor.waveform(sound.id).then(result => {
+    if (!result.value?.length) throw new Error(result.error)
+    data.peaks = result.value
+    for (const [index, item] of sounds.entries()) {
+      const button = $('sound-lane').children[index]
+      if (item.id === sound.id && button) drawSoundBar(button, item, timeline())
+    }
+  }).catch(() => { waveforms.delete(sound.id) })
+}
+
 function drawTracks(total) {
   $('clips').replaceChildren(...clips.map((item, index) => {
     const group = document.createElement('div')
@@ -232,20 +266,29 @@ function drawTracks(total) {
     const button = document.createElement('button')
     button.type = 'button'
     button.className = 'bar'
-    button.textContent = sound.kind === 'video' ? 'Son · ' + sound.name : sound.name
-    button.title = button.textContent + ' · ' + time(sound.offset)
+    const name = document.createElement('span')
+    name.className = 'sound-name'
+    name.textContent = sound.kind === 'video' ? 'Son · ' + sound.name : sound.name
+    button.append(name)
+    button.title = name.textContent + ' · ' + time(sound.offset)
+    button.dataset.soundIndex = index
     button.dataset.origin = sound.kind
     button.disabled = !!busy
     button.style.setProperty('--row', index)
-    const start = Math.min(sound.offset, total * .95)
-    const end = Math.min(total, Math.max(start + total * .05, sound.offset + length(sound)))
-    showBar(button, start, total ? end : 1, total)
+    drawSoundBar(button, sound, total)
     button.setAttribute('aria-pressed', sound === selectedSound)
     button.onclick = event => {
-      const rect = lane.getBoundingClientRect()
+      if (event.detail) return
       const end = Math.min(total, sound.offset + length(sound))
-      const at = event.detail ? (event.clientX - rect.left) / lane.clientWidth * total : (position > sound.offset && position < end ? position : (sound.offset + end) / 2)
-      selectSound(sound, clamp(at, Math.min(sound.offset, total), end))
+      const at = position > sound.offset && position < end ? position : (sound.offset + end) / 2
+      selectSound(sound, Math.min(at, total))
+    }
+    button.onkeydown = event => {
+      if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+      event.preventDefault()
+      const step = event.shiftKey ? .5 : .05
+      sound.offset = soundOffset(sound.offset + (event.key === 'ArrowLeft' ? -step : step), timeline())
+      selectSound(sound, sound.offset)
     }
     return button
   }))
@@ -281,6 +324,10 @@ function draw() {
     $('audio-end').value = selectedSound.end
     $('audio-end').max = selectedSound.duration
     $('audio-volume').value = selectedSound.volume
+    for (const [id, value] of [['audio-fade-in', selectedSound.fadeIn], ['audio-fade-out', selectedSound.fadeOut]]) {
+      $(id).value = value
+      $(id).max = millis(length(selectedSound))
+    }
   }
   for (const id of ['seek', 'play']) $(id).disabled = locked || !total
   for (const id of ['remove', 'left', 'right', 'duplicate']) $(id).disabled = locked || !clip
@@ -331,11 +378,12 @@ function trim(index, part, value) {
   select(index, at)
 }
 
-function makeSound(asset, { offset, start = 0, end = asset.duration, volume = 75 } = {}) {
+function makeSound(asset, { offset, start = 0, end = asset.duration, volume = 75, fadeIn = 0, fadeOut = 0 }) {
   const player = new Audio()
   player.preload = 'metadata'
   player.onloadedmetadata = preview
-  const sound = { ...asset, player, offset, start, end, volume }
+  const sound = { ...asset, player, offset, start, end, volume, fadeIn, fadeOut }
+  prepareWaveform(sound)
   const unavailable = () => {
     if (sounds.includes(sound)) message('Impossible de lire ce son. Vérifie que le fichier est toujours accessible.', true)
   }
@@ -438,6 +486,73 @@ $('clips').onpointermove = event => {
 }
 $('clips').onlostpointercapture = () => { trimDrag = null }
 
+function soundOffset(value, total) {
+  return millis(clamp(value, 0, Math.max(0, total - .01)))
+}
+
+function snappedOffset(sound, offset, total, tolerance) {
+  const points = [0, position, total, ...clips.map((_clip, index) => timeline(index))]
+  for (const other of sounds) {
+    if (other !== sound) points.push(other.offset, other.offset + length(other))
+  }
+  let closest = offset
+  let distance = tolerance
+  for (const point of points) {
+    for (const candidate of [point, point - length(sound)]) {
+      const delta = Math.abs(offset - candidate)
+      if (candidate >= 0 && candidate < total && delta < distance) {
+        closest = candidate
+        distance = delta
+      }
+    }
+  }
+  return soundOffset(closest, total)
+}
+
+const soundLane = $('sound-lane')
+soundLane.onpointerdown = event => {
+  const button = event.target.closest('[data-sound-index]')
+  const total = timeline()
+  if (!button || busy || event.button !== 0) return
+  const sound = sounds[Number(button.dataset.soundIndex)]
+  soundDrag = { sound, button, total, origin: sound.offset, x: event.clientX, moved: false }
+  soundLane.setPointerCapture(event.pointerId)
+}
+soundLane.onpointermove = event => {
+  if (!soundDrag?.total) return
+  const { sound, button, total, origin, x } = soundDrag
+  const delta = event.clientX - x
+  if (!soundDrag.moved && Math.abs(delta) < 4) return
+  if (!soundDrag.moved) pause()
+  soundDrag.moved = true
+  const width = soundLane.clientWidth
+  const offset = soundOffset(origin + delta * total / width, total)
+  sound.offset = $('sound-snap').checked && !event.altKey
+    ? snappedOffset(sound, offset, total, Math.min(.25, 8 * total / width))
+    : offset
+  button.dataset.moving = 'true'
+  drawSoundBar(button, sound, total)
+  if (sound === selectedSound) $('audio-offset').value = sound.offset
+}
+soundLane.onpointerup = event => {
+  if (!soundDrag) return
+  const { sound, moved, total } = soundDrag
+  soundDrag = null
+  const rect = soundLane.getBoundingClientRect()
+  const point = (event.clientX - rect.left) / soundLane.clientWidth * total
+  const start = Math.min(total, sound.offset)
+  const end = Math.min(total, sound.offset + length(sound))
+  selectSound(sound, moved ? start : clamp(point, start, end))
+}
+soundLane.onlostpointercapture = () => {
+  if (!soundDrag) return
+  if (soundDrag.moved) {
+    soundDrag.sound.offset = soundDrag.origin
+    draw()
+  }
+  soundDrag = null
+}
+
 function removeSelectedSound() {
   const index = sounds.indexOf(selectedSound)
   if (index < 0) return
@@ -448,14 +563,20 @@ function removeSelectedSound() {
   selectSound(sounds[Math.min(index, sounds.length - 1)])
 }
 $('remove-audio').onclick = removeSelectedSound
-for (const [input, property] of [['audio-offset', 'offset'], ['audio-start', 'start'], ['audio-end', 'end']]) {
+for (const [input, property] of [
+  ['audio-offset', 'offset'], ['audio-start', 'start'], ['audio-end', 'end'],
+  ['audio-fade-in', 'fadeIn'], ['audio-fade-out', 'fadeOut']
+]) {
   $(input).onchange = () => {
     const sound = selectedSound
     const value = valueOf(input)
     if (!sound || !Number.isFinite(value)) return draw()
-    if (property === 'offset') sound.offset = clamp(value, 0, Math.max(0, timeline() - .01))
+    if (property === 'offset') sound.offset = soundOffset(value, timeline())
     if (property === 'start') sound.start = clamp(value, 0, round(sound.end - .1))
     if (property === 'end') sound.end = clamp(value, round(sound.start + .1), sound.duration)
+    if (property === 'fadeIn' || property === 'fadeOut') sound[property] = millis(clamp(value, 0, length(sound)))
+    sound.fadeIn = Math.min(sound.fadeIn, millis(length(sound)))
+    sound.fadeOut = Math.min(sound.fadeOut, millis(length(sound)))
     draw()
   }
 }
@@ -492,9 +613,14 @@ $('split').onclick = () => {
   if (cut.sound) {
     const sound = cut.sound
     const offset = Math.round((sound.offset + cut.at - sound.start) * 1000) / 1000
-    const next = makeSound(sound, { start: cut.at, end: sound.end, offset, volume: sound.volume })
+    const next = makeSound(sound, {
+      start: cut.at, end: sound.end, offset, volume: sound.volume,
+      fadeOut: Math.min(sound.fadeOut, millis(sound.end - cut.at))
+    })
     sounds.splice(sounds.indexOf(sound) + 1, 0, next)
     sound.end = cut.at
+    sound.fadeIn = Math.min(sound.fadeIn, millis(length(sound)))
+    sound.fadeOut = 0
     return selectSound(next, offset)
   }
   const clip = clips[cut.index]
@@ -541,7 +667,8 @@ function render(mode) {
     const total = timeline()
     const result = await window.editor.render({
       clips: clips.map(({ id, start, end }) => ({ id, start, end })),
-      sounds: sounds.filter(sound => sound.offset < total).map(({ id, start, end, offset, volume }) => ({ id, start, end, offset, volume })),
+      sounds: sounds.filter(sound => sound.offset < total)
+        .map(({ id, start, end, offset, volume, fadeIn, fadeOut }) => ({ id, start, end, offset, volume, fadeIn, fadeOut })),
       caption: caption.export($('aspect').value, total), aspect: $('aspect').value
     }, mode)
     if (result.error) throw new Error(result.error)

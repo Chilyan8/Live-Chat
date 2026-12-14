@@ -6,7 +6,7 @@ const { randomUUID } = require('node:crypto')
 const { pathToFileURL } = require('node:url')
 const { MAX_FILE, validMedia } = require('./protocol')
 const { QUICKTIME, LOCAL_FORMATS, localMediaType } = require('./local-formats')
-const { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, makeMoviePreview, makeAudioPreview, renderProject } = require('./video-render')
+const { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, makeMoviePreview, makeAudioPreview, readWaveform, renderProject } = require('./video-render')
 const MAX_LIBRARY_ITEMS = 250
 const MAX_SOUNDS = 24
 
@@ -52,8 +52,11 @@ function formatProject(input, library) {
       throw new Error('Le son sélectionné est introuvable.')
     }
     const start = numeric(sound.start, 0, Math.max(0, source.duration - .1))
+    const end = numeric(sound.end, start + .099, source.duration)
+    const length = Math.round((end - start) * 1000) / 1000
     return {
-      source, start, end: numeric(sound.end, start + .099, source.duration),
+      source, start, end,
+      fadeIn: numeric(sound.fadeIn ?? 0, 0, length), fadeOut: numeric(sound.fadeOut ?? 0, 0, length),
       offset: numeric(sound.offset, 0, Math.max(0, total - .001)), volume: numeric(sound.volume, 0, 100)
     }
   })
@@ -96,10 +99,12 @@ function createEditor({ canOpen, onAttach }) {
   const library = new Map()
   const moviePreviews = new Map()
   const audioPreviews = new Map()
+  const waveforms = new Map()
   const previewShutdown = new AbortController()
   let window, operation, loadedLibrary, editingLibrary
   let previewRoot, preparingPreview
   let audioQueue = Promise.resolve()
+  let waveformQueue = Promise.resolve()
   const previewJobs = new Set()
   const libraryPath = () => path.join(app.getPath('userData'), 'editor-library.json')
   const list = () => [...library].map(([id, source]) => ({
@@ -202,6 +207,17 @@ function createEditor({ canOpen, onAttach }) {
       audioQueue = task.catch(() => {})
       return task
     })
+  })
+  handler('waveform', id => {
+    const source = library.get(id)
+    if (!source || (source.kind !== 'audio' && !source.hasAudio) || !(source.duration > 0)) throw new Error('Bande-son introuvable.')
+    if (waveforms.has(source)) return waveforms.get(source)
+    const task = waveformQueue.then(() =>
+      readWaveform(source, AbortSignal.any([previewShutdown.signal, AbortSignal.timeout(120000)])))
+    waveformQueue = task.catch(() => {})
+    waveforms.set(source, task)
+    void task.catch(() => { waveforms.delete(source) })
+    return task
   })
   handler('import', () => editLibrary(async () => {
     const kinds = ['video', 'image', 'audio']

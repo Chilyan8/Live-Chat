@@ -30,16 +30,17 @@ function inputArgs(source, { loop = false, seek = 0 } = {}) {
   ]
 }
 
-async function ffmpeg(args, { signal, cwd, progress } = {}) {
+async function ffmpeg(args, { signal, cwd, progress, onData } = {}) {
   signal?.throwIfAborted()
   return new Promise((resolve, reject) => {
     const processHandle = spawn(ffmpegPath(), ['-hide_banner', '-nostdin', ...args], {
-      windowsHide: true, cwd, signal, stdio: ['ignore', progress ? 'pipe' : 'ignore', 'pipe']
+      windowsHide: true, cwd, signal, stdio: ['ignore', progress || onData ? 'pipe' : 'ignore', 'pipe']
     })
     let detail = ''
     let progressLines = ''
     processHandle.stderr.on('data', chunk => { detail = (detail + chunk).slice(-18000) })
-    processHandle.stdout?.on('data', chunk => {
+    if (onData) processHandle.stdout.on('data', onData)
+    if (progress) processHandle.stdout.on('data', chunk => {
       progressLines += chunk
       const lines = progressLines.split(/\r?\n/)
       progressLines = lines.pop()
@@ -98,6 +99,32 @@ function makeAudioPreview(source, output, signal) {
   ], { signal })
 }
 
+async function readWaveform(source, signal) {
+  const rate = 8000
+  const samples = Math.ceil(source.duration * rate)
+  const peaks = new Uint16Array(Math.min(8192, Math.max(32, Math.ceil(source.duration * 60))))
+  const samplesPerPeak = samples / peaks.length
+  let frame = 0
+  let remainder = Buffer.alloc(0)
+  await ffmpeg([
+    '-loglevel', 'error', ...inputArgs(source), '-map', '0:a:0',
+    '-af', 'aresample=8000:async=1:first_pts=0', '-ac', '2', '-f', 's16le', 'pipe:1'
+  ], {
+    signal,
+    onData(chunk) {
+      const buffer = remainder.length ? Buffer.concat([remainder, chunk]) : chunk
+      const end = buffer.length - buffer.length % 4
+      for (let index = 0; index < end && frame < samples; index += 4, frame++) {
+        const bucket = Math.floor(frame / samplesPerPeak)
+        const peak = Math.max(Math.abs(buffer.readInt16LE(index)), Math.abs(buffer.readInt16LE(index + 2)))
+        if (peak > peaks[bucket]) peaks[bucket] = peak
+      }
+      remainder = buffer.subarray(end)
+    }
+  })
+  return peaks
+}
+
 function scaleFilter(ratio) {
   return `scale='max(2,trunc(iw*${ratio}/2)*2)':'max(2,trunc(ih*${ratio}/2)*2)'`
 }
@@ -129,7 +156,9 @@ async function renderProject(project, output, { cwd, signal, onProgress }) {
       const seconds = Math.min(total - sound.offset, (sound.end ?? Infinity) - sound.start)
       const pad = `[music${index}]`
       const timing = sound.source.kind === 'video' ? 'aresample=48000:async=1:first_pts=0,' : ''
-      graph.push(`[${clips.length + index}:a]${timing}aformat=sample_rates=48000:channel_layouts=stereo,atrim=duration=${seconds},asetpts=PTS-STARTPTS,volume=${sound.volume / 100},adelay=${offset}|${offset}${pad}`)
+      const fadeIn = sound.fadeIn ? `afade=t=in:st=0:d=${sound.fadeIn},` : ''
+      const fadeOut = sound.fadeOut ? `afade=t=out:st=${Math.max(0, sound.end - sound.start - sound.fadeOut)}:d=${sound.fadeOut},` : ''
+      graph.push(`[${clips.length + index}:a]${timing}aformat=sample_rates=48000:channel_layouts=stereo,atrim=duration=${seconds},asetpts=PTS-STARTPTS,volume=${sound.volume / 100},${fadeIn}${fadeOut}adelay=${offset}|${offset}${pad}`)
       return pad
     })
     graph.push(`[original]${pads.join('')}amix=inputs=${pads.length + 1}:duration=first:normalize=0,alimiter=limit=0.95[audio]`)
@@ -149,4 +178,4 @@ async function renderProject(project, output, { cwd, signal, onProgress }) {
   ], { cwd, signal, progress: seconds => onProgress(Math.min(99, Math.floor(100 * seconds / total))) })
 }
 
-module.exports = { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, makeMoviePreview, makeAudioPreview, renderProject }
+module.exports = { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, makeMoviePreview, makeAudioPreview, readWaveform, renderProject }
