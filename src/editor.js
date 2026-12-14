@@ -8,6 +8,10 @@ let selected = -1
 let selectedSound
 let position = 0
 let busy, media, visibleClip, frameRequest, startedAt, trimDrag, soundDrag, draggedAsset, editingCaption
+let visualDrag, transitionLayer, zoom = 1
+let projectName, savedState, restoring
+const history = []
+let historyIndex = -1
 const maximumClips = 12
 const maximumSounds = 24
 const maximumDuration = 180
@@ -18,6 +22,10 @@ const timeline = (index = clips.length) => Math.round(clips.slice(0, index).redu
 const valueOf = id => $(id).valueAsNumber
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
 const millis = value => Math.round(value * 1000) / 1000
+const groupEnabled = () => $('group-media').checked
+const captionIds = ['caption', 'caption-start', 'caption-end', 'caption-font', 'caption-color',
+  'caption-size', 'caption-bold', 'caption-box', 'caption-x', 'caption-y']
+const transitionNames = { fade: 'Fondu', wipeleft: 'Balayage à gauche', wiperight: 'Balayage à droite' }
 const time = value => {
   const tenths = Math.round(value * 10)
   return Math.floor(tenths / 600) + ':' + ((tenths % 600) / 10).toFixed(1).padStart(4, '0')
@@ -33,18 +41,141 @@ function activeClip() {
   return index < 0 ? clips.length - 1 : index
 }
 
+function currentProject() {
+  const captionFields = Object.fromEntries(captionIds.map(id => {
+    const field = $(id)
+    return [id, field.type === 'checkbox' ? field.checked : field.value]
+  }))
+  return {
+    clips: clips.map(({ id, start, end, group, transition }) => ({ id, start, end, group, transition })),
+    sounds: sounds.map(({ id, start, end, offset, volume, fadeIn, fadeOut, group }) =>
+      ({ id, start, end, offset, volume, fadeIn, fadeOut, group })),
+    aspect: $('aspect').value, captionFields, position
+  }
+}
+
+function projectSignature(project) {
+  const { position: _position, ...content } = project
+  return JSON.stringify(content)
+}
+
+function remember() {
+  if (!restoring && !busy && !trimDrag && !soundDrag && !visualDrag) {
+    const state = currentProject()
+    const signature = projectSignature(state)
+    if (history[historyIndex]?.signature !== signature) {
+      history.splice(historyIndex + 1, history.length, { state, signature })
+      if (history.length > 50) history.shift()
+      historyIndex = history.length - 1
+    }
+  }
+  $('undo').disabled = !!busy || historyIndex < 1
+  $('redo').disabled = !!busy || historyIndex >= history.length - 1
+  const dirty = savedState !== undefined && projectSignature(currentProject()) !== savedState
+  $('save-project').title = dirty ? 'Modifications à enregistrer · Ctrl+S' : 'Ctrl+S'
+  document.title = (projectName || 'Montage') + (dirty ? ' *' : '') + ' · Live-Chat'
+}
+
+function restoreProject(project) {
+  const assets = new Map(library.map(asset => [asset.id, asset]))
+  if ([...project.clips, ...project.sounds].some(item => !assets.has(item.id))) {
+    throw new Error('Un média du projet est absent de la bibliothèque.')
+  }
+  restoring = true
+  try {
+    for (const sound of sounds) disposeSound(sound)
+    clips.splice(0, clips.length, ...project.clips.map(clip => ({ ...assets.get(clip.id), ...clip })))
+    sounds.splice(0, sounds.length, ...project.sounds.map(sound => makeSound({ ...assets.get(sound.id), group: sound.group }, sound)))
+    $('aspect').value = project.aspect
+    for (const id of captionIds) {
+      const field = $(id)
+      const value = project.captionFields[id]
+      if (field.type === 'checkbox') field.checked = value === true
+      else field.value = typeof value === 'string' ? value : ''
+    }
+    position = clamp(project.position || 0, 0, timeline())
+    select(activeClip(), position)
+  } finally { restoring = false }
+}
+
+function restoreHistory(index) {
+  if (busy || index < 0 || index >= history.length) return
+  try {
+    restoreProject(history[index].state)
+    historyIndex = index
+    remember()
+  } catch (error) { message(error.message, true) }
+}
+
+function soundsForClip(clip, index) {
+  if (!clip?.group) return []
+  const start = timeline(index)
+  const end = timeline(index + 1)
+  return sounds.filter(sound => sound.group === clip.group && sound.offset < end && sound.offset + length(sound) > start)
+}
+
+function clipForSound(sound) {
+  return sound?.group ? clips.findIndex((clip, index) => soundsForClip(clip, index).includes(sound)) : -1
+}
+
 function cutPoint() {
-  if (selectedSound) {
+  if (selectedSound && !(groupEnabled() && selected >= 0)) {
     if (sounds.length >= maximumSounds) return null
     const at = round(selectedSound.start + position - selectedSound.offset)
     if (at - selectedSound.start < .099 || selectedSound.end - at < .099) return null
     return { sound: selectedSound, at }
   }
-  const index = activeClip()
+  const index = groupEnabled() && selected >= 0 ? selected : activeClip()
   const clip = clips[index]
   if (!clip || clips.length >= maximumClips) return null
   const at = round(clip.start + position - timeline(index))
-  return round(at - clip.start) >= .1 && round(clip.end - at) >= .1 ? { index, at } : null
+  if (round(at - clip.start) < .1 || round(clip.end - at) < .1) return null
+  const audio = groupEnabled() ? soundsForClip(clip, index).filter(sound => {
+    const local = position - sound.offset
+    return local >= .099 && length(sound) - local >= .099
+  }) : []
+  return sounds.length + audio.length <= maximumSounds ? { index, at, audio } : null
+}
+
+function transitionFor(clip, next) {
+  if (!clip?.transition || !next) return null
+  const seconds = Math.min(Math.floor(Math.min(length(clip), length(next)) * 15) / 30,
+    Math.round(clip.transition.seconds * 30) / 30)
+  return seconds >= .099 ? { ...clip.transition, seconds } : null
+}
+
+async function frozenTransitionFrame(clip, frame) {
+  if (frame instanceof HTMLVideoElement) {
+    frame.muted = true
+    frame.onloadedmetadata = () => { frame.currentTime = Math.max(clip.start, clip.end - .04) }
+  }
+  if (clip.type === 'video/quicktime') {
+    const result = await window.editor.moviePreview(clip.id).catch(() => null)
+    if (result?.value && frame.isConnected) frame.src = result.value
+  } else frame.src = clip.url
+}
+
+function showTransition(index) {
+  const previous = clips[index - 1]
+  const transition = transitionFor(previous, clips[index])
+  const elapsed = position - timeline(Math.max(0, index))
+  const mixing = media && transition && elapsed >= 0 && elapsed < transition.seconds
+  if (!mixing) {
+    transitionLayer?.remove()
+    transitionLayer = null
+    if (media) media.style.cssText = ''
+    return
+  }
+  if (!transitionLayer?.isConnected) {
+    transitionLayer = document.createElement(previous.kind === 'video' ? 'video' : 'img')
+    if (transitionLayer instanceof HTMLImageElement) transitionLayer.alt = ''
+    $('preview').prepend(transitionLayer)
+    void frozenTransitionFrame(previous, transitionLayer)
+  }
+  const progress = elapsed / transition.seconds
+  media.style.opacity = transition.type === 'fade' ? progress : '1'
+  media.style.clipPath = transition.type === 'fade' ? '' : transition.type === 'wipeleft'
+    ? `inset(0 0 0 ${100 * (1 - progress)}%)` : `inset(0 ${100 * (1 - progress)}% 0 0)`
 }
 
 function sync(element, at, volume) {
@@ -94,6 +225,7 @@ function preview() {
     } else media = null
   }
   $('empty').hidden = !!clip
+  showTransition(index)
   if (media instanceof HTMLVideoElement) sync(media, clip.start + position - timeline(index), 0)
   for (const sound of sounds) {
     const elapsed = position - sound.offset
@@ -219,6 +351,7 @@ function drawTracks(total) {
     group.style.setProperty('--clip-duration', length(item))
     const button = document.createElement('button')
     button.className = 'clip-label'
+    button.dataset.clipIndex = index
     button.type = 'button'
     button.textContent = item.name
     button.title = item.name + ' · ' + time(length(item))
@@ -231,6 +364,15 @@ function drawTracks(total) {
       $('clips').children[index]?.querySelector('.clip-label').focus()
     }
     group.append(button)
+    if (item.transition && index + 1 < clips.length) {
+      const marker = document.createElement('button')
+      marker.type = 'button'
+      marker.className = 'transition-marker'
+      marker.textContent = transitionNames[item.transition.type]
+      marker.disabled = !!busy
+      marker.onclick = () => select(index, timeline(index + 1))
+      group.append(marker)
+    }
     for (const part of ['start', 'end']) {
       const handle = document.createElement('button')
       const label = (part === 'start' ? 'Rogner le début de ' : 'Rogner la fin de ') + item.name
@@ -276,7 +418,8 @@ function drawTracks(total) {
     button.disabled = !!busy
     button.style.setProperty('--row', index)
     drawSoundBar(button, sound, total)
-    button.setAttribute('aria-pressed', sound === selectedSound)
+    button.setAttribute('aria-pressed', sound === selectedSound ||
+      (groupEnabled() && selected >= 0 && soundsForClip(clips[selected], selected).includes(sound)))
     button.onclick = event => {
       if (event.detail) return
       const end = Math.min(total, sound.offset + length(sound))
@@ -314,6 +457,12 @@ function draw() {
     $('clip-end').value = clip.end
     $('clip-end').max = clip.duration || maximumDuration
   }
+  const canTransition = !!clip && selected + 1 < clips.length
+  $('transition-controls').hidden = !canTransition
+  $('transition-type').value = clip?.transition?.type || 'cut'
+  $('transition-type').disabled = locked || !canTransition
+  $('transition-length').value = clip?.transition?.seconds || .5
+  $('transition-length').disabled = locked || !clip?.transition
   $('audio-fields').hidden = $('remove-audio').hidden = !selectedSound
   $('audio-fields').disabled = $('remove-audio').disabled = locked
   $('audio-name').textContent = selectedSound?.name || 'Choisis un son sur la piste.'
@@ -332,22 +481,25 @@ function draw() {
   for (const id of ['seek', 'play']) $(id).disabled = locked || !total
   for (const id of ['remove', 'left', 'right', 'duplicate']) $(id).disabled = locked || !clip
   $('remove').disabled = locked || !(clip || selectedSound)
-  $('split').textContent = selectedSound ? 'Couper le son au curseur' : 'Couper au curseur'
+  $('split').textContent = groupEnabled() && clip && soundsForClip(clip, selected).length
+    ? 'Couper le clip et le son' : selectedSound && !clip ? 'Couper le son au curseur' : 'Couper au curseur'
   $('left').disabled ||= selected < 1
   $('right').disabled ||= selected >= clips.length - 1
   $('duplicate').disabled ||= clips.length >= maximumClips
   $('caption-fields').disabled = $('aspect').disabled = locked
+  $('open-project').disabled = $('save-project').disabled = locked
   $('export').disabled = locked || !total
   $('attach').disabled = locked || !total
   $('progress').hidden = $('cancel').hidden = busy !== 'render'
   position = clamp(position, 0, total)
   drawTracks(total)
   preview()
+  remember()
 }
 
 function select(index, at = timeline(Math.max(0, index))) {
   selected = index
-  selectedSound = null
+  selectedSound = groupEnabled() ? soundsForClip(clips[index], index)[0] : null
   position = at
   editingCaption = false
   pause()
@@ -355,7 +507,7 @@ function select(index, at = timeline(Math.max(0, index))) {
 }
 
 function selectSound(sound, at = position) {
-  selected = -1
+  selected = groupEnabled() ? clipForSound(sound) : -1
   selectedSound = sound
   position = at
   editingCaption = false
@@ -414,8 +566,9 @@ function addAsset(asset, at, audioOnly = false) {
   if (end < .1 || clips.length >= maximumClips) return message('Limite du montage : 12 clips ou trois minutes.', true)
   const target = at === undefined ? -1 : clips.findIndex((clip, index) => at < timeline(index) + length(clip) / 2)
   const index = target < 0 ? clips.length : target
-  clips.splice(index, 0, { ...asset, start: 0, end })
-  if (asset.hasAudio) sounds.push(makeSound(asset, { offset: timeline(index), end, volume: 100 }))
+  const group = asset.hasAudio ? crypto.randomUUID() : undefined
+  clips.splice(index, 0, { ...asset, start: 0, end, group })
+  if (asset.hasAudio) sounds.push(makeSound({ ...asset, group }, { offset: timeline(index), end, volume: 100 }))
   select(index)
 }
 
@@ -480,11 +633,60 @@ for (const [id, audio] of [['clips', false], ['sound-lane', true]]) {
   }
 }
 $('clips').onpointermove = event => {
+  if (visualDrag) {
+    if (Math.abs(event.clientX - visualDrag.x) >= 4) {
+      visualDrag.moved = true
+      visualDrag.button.parentElement.dataset.moving = 'true'
+      pause()
+    }
+    return
+  }
   if (!trimDrag) return
   const { index, part, x, original, total, width } = trimDrag
   trim(index, part, original + (event.clientX - x) * total / width)
 }
-$('clips').onlostpointercapture = () => { trimDrag = null }
+$('clips').onpointerdown = event => {
+  const button = event.target.closest('[data-clip-index]')
+  if (!button || busy || event.button !== 0) return
+  visualDrag = { button, index: Number(button.dataset.clipIndex), x: event.clientX, moved: false }
+  $('clips').setPointerCapture(event.pointerId)
+}
+$('clips').onpointerup = event => {
+  if (!visualDrag) return
+  const { button, index, moved } = visualDrag
+  visualDrag = null
+  if (moved) return moveVisual(index, visualTarget(event.clientX), groupEnabled())
+  const rect = button.getBoundingClientRect()
+  const fraction = clamp((event.clientX - rect.left) / rect.width, 0, 1)
+  select(index, round(timeline(index) + Math.min(length(clips[index]) - .01, fraction * length(clips[index]))))
+}
+$('clips').onlostpointercapture = () => {
+  delete visualDrag?.button.parentElement.dataset.moving
+  visualDrag = trimDrag = null
+  remember()
+}
+
+function visualTarget(clientX) {
+  const lane = $('clips')
+  const point = (clientX - lane.getBoundingClientRect().left) * timeline() / lane.clientWidth
+  const target = clips.findIndex((_clip, index) => point < timeline(index + 1))
+  return target < 0 ? clips.length - 1 : target
+}
+
+function moveVisual(index, target, grouped) {
+  const old = new Map()
+  if (grouped) {
+    for (const [at, clip] of clips.entries()) {
+      for (const sound of soundsForClip(clip, at)) {
+        if (!old.has(sound)) old.set(sound, { clip, start: timeline(at) })
+      }
+    }
+  }
+  const [clip] = clips.splice(index, 1)
+  clips.splice(target, 0, clip)
+  for (const [sound, start] of old) sound.offset = Math.max(0, millis(sound.offset + timeline(clips.indexOf(start.clip)) - start.start))
+  select(target)
+}
 
 function soundOffset(value, total) {
   return millis(clamp(value, 0, Math.max(0, total - .01)))
@@ -515,7 +717,8 @@ soundLane.onpointerdown = event => {
   const total = timeline()
   if (!button || busy || event.button !== 0) return
   const sound = sounds[Number(button.dataset.soundIndex)]
-  soundDrag = { sound, button, total, origin: sound.offset, x: event.clientX, moved: false }
+  const groupIndex = groupEnabled() ? clipForSound(sound) : -1
+  soundDrag = { sound, button, total, groupIndex, origin: sound.offset, x: event.clientX, moved: false }
   soundLane.setPointerCapture(event.pointerId)
 }
 soundLane.onpointermove = event => {
@@ -525,6 +728,10 @@ soundLane.onpointermove = event => {
   if (!soundDrag.moved && Math.abs(delta) < 4) return
   if (!soundDrag.moved) pause()
   soundDrag.moved = true
+  if (soundDrag.groupIndex >= 0) {
+    button.dataset.moving = 'true'
+    return
+  }
   const width = soundLane.clientWidth
   const offset = soundOffset(origin + delta * total / width, total)
   sound.offset = $('sound-snap').checked && !event.altKey
@@ -536,8 +743,9 @@ soundLane.onpointermove = event => {
 }
 soundLane.onpointerup = event => {
   if (!soundDrag) return
-  const { sound, moved, total } = soundDrag
+  const { sound, moved, groupIndex, total } = soundDrag
   soundDrag = null
+  if (moved && groupIndex >= 0) return moveVisual(groupIndex, visualTarget(event.clientX), true)
   const rect = soundLane.getBoundingClientRect()
   const point = (event.clientX - rect.left) / soundLane.clientWidth * total
   const start = Math.min(total, sound.offset)
@@ -553,12 +761,16 @@ soundLane.onlostpointercapture = () => {
   soundDrag = null
 }
 
+function disposeSound(sound) {
+  sound.player.pause()
+  sound.player.removeAttribute('src')
+  sound.player.load()
+}
+
 function removeSelectedSound() {
   const index = sounds.indexOf(selectedSound)
   if (index < 0) return
-  selectedSound.player.pause()
-  selectedSound.player.removeAttribute('src')
-  selectedSound.player.load()
+  disposeSound(selectedSound)
   sounds.splice(index, 1)
   selectSound(sounds[Math.min(index, sounds.length - 1)])
 }
@@ -603,60 +815,156 @@ $('caption-fields').oninput = () => {
   editingCaption = true
   drawTracks(timeline())
   preview()
+  remember()
+}
+$('move-caption').addEventListener('caption-moved', remember)
+$('group-media').onchange = () => {
+  if (selectedSound) selectSound(selectedSound)
+  else select(selected, position)
+}
+$('transition-type').onchange = () => {
+  const clip = clips[selected]
+  if (!clip) return
+  const type = $('transition-type').value
+  clip.transition = type === 'cut' ? undefined : { type, seconds: clip.transition?.seconds || .5 }
+  draw()
+}
+$('transition-length').onchange = () => {
+  const clip = clips[selected]
+  const seconds = valueOf('transition-length')
+  if (clip?.transition && Number.isFinite(seconds)) {
+    clip.transition = { ...clip.transition, seconds: round(clamp(seconds, .1, 2)) }
+  }
+  draw()
 }
 for (const part of ['start', 'end']) {
   $('clip-' + part).onchange = () => trim(selected, part, valueOf('clip-' + part))
 }
+function splitSound(sound, at) {
+  const offset = millis(sound.offset + at - sound.start)
+  const next = makeSound(sound, {
+    start: at, end: sound.end, offset, volume: sound.volume,
+    fadeOut: Math.min(sound.fadeOut, millis(sound.end - at))
+  })
+  sounds.splice(sounds.indexOf(sound) + 1, 0, next)
+  sound.end = at
+  sound.fadeIn = Math.min(sound.fadeIn, millis(length(sound)))
+  sound.fadeOut = 0
+  return next
+}
+
 $('split').onclick = () => {
   const cut = cutPoint()
   if (!cut || busy) return
   if (cut.sound) {
-    const sound = cut.sound
-    const offset = Math.round((sound.offset + cut.at - sound.start) * 1000) / 1000
-    const next = makeSound(sound, {
-      start: cut.at, end: sound.end, offset, volume: sound.volume,
-      fadeOut: Math.min(sound.fadeOut, millis(sound.end - cut.at))
-    })
-    sounds.splice(sounds.indexOf(sound) + 1, 0, next)
-    sound.end = cut.at
-    sound.fadeIn = Math.min(sound.fadeIn, millis(length(sound)))
-    sound.fadeOut = 0
-    return selectSound(next, offset)
+    const next = splitSound(cut.sound, cut.at)
+    return selectSound(next, next.offset)
   }
   const clip = clips[cut.index]
+  const boundary = millis(timeline(cut.index) + cut.at - clip.start)
+  for (const sound of cut.audio) splitSound(sound, millis(sound.start + boundary - sound.offset))
   clips.splice(cut.index + 1, 0, { ...clip, start: cut.at })
   clip.end = cut.at
+  clip.transition = undefined
   select(cut.index + 1)
 }
 $('duplicate').onclick = () => {
   if (timeline() + length(clips[selected]) > maximumDuration) return message('Le montage peut durer jusqu’à trois minutes.', true)
-  clips.splice(selected + 1, 0, { ...clips[selected] })
+  clips.splice(selected + 1, 0, { ...clips[selected], group: undefined })
   select(selected + 1)
 }
 for (const [id, delta] of [['left', -1], ['right', 1]]) {
   $(id).onclick = () => {
-    const target = selected + delta
-    const clip = clips[selected]
-    clips[selected] = clips[target]
-    clips[target] = clip
-    select(target)
+    moveVisual(selected, selected + delta, groupEnabled())
   }
 }
 $('remove').onclick = () => {
-  if (selectedSound) return removeSelectedSound()
+  if (selected < 0 && selectedSound) return removeSelectedSound()
+  if (groupEnabled()) {
+    for (const sound of soundsForClip(clips[selected], selected)) {
+      disposeSound(sound)
+      sounds.splice(sounds.indexOf(sound), 1)
+    }
+  }
   clips.splice(selected, 1)
   select(Math.min(selected, clips.length - 1))
 }
+
+const scroll = $('timeline-scroll')
+function zoomTimeline(next, anchor = scroll.clientWidth / 2) {
+  const width = $('timeline-space').getBoundingClientRect().width
+  const point = (scroll.scrollLeft + anchor) / (width || 1)
+  zoom = clamp(next, 1, 8)
+  $('timeline-space').style.setProperty('--timeline-width', zoom * 100 + '%')
+  scroll.scrollLeft = point * $('timeline-space').getBoundingClientRect().width - anchor
+  $('zoom-out').disabled = zoom === 1
+  $('zoom-in').disabled = zoom === 8
+}
+scroll.addEventListener('wheel', event => {
+  if (!event.ctrlKey) return
+  event.preventDefault()
+  const anchor = event.clientX - scroll.getBoundingClientRect().left
+  zoomTimeline(zoom * (event.deltaY < 0 ? 1.25 : .8), anchor)
+}, { passive: false })
+$('zoom-in').onclick = () => zoomTimeline(zoom * 1.25)
+$('zoom-out').onclick = () => zoomTimeline(zoom * .8)
+$('undo').onclick = () => restoreHistory(historyIndex - 1)
+$('redo').onclick = () => restoreHistory(historyIndex + 1)
+
+function saveProject(saveAs = false) {
+  return operation('project', async () => {
+    const project = currentProject()
+    const result = await window.editor.saveProject(project, saveAs)
+    if (result.error) throw new Error(result.error)
+    if (!result.value) return
+    projectName = result.value
+    savedState = projectSignature(project)
+    message('Projet enregistré · ' + projectName)
+  })
+}
+$('save-project').onclick = () => saveProject()
+$('open-project').onclick = () => operation('project', async () => {
+  const result = await window.editor.openProject(projectSignature(currentProject()) !== savedState)
+  if (result.error) throw new Error(result.error)
+  if (!result.value) return
+  for (const asset of result.value.items) {
+    if (library.find(item => item.id === asset.id)?.url !== asset.url) waveforms.delete(asset.id)
+  }
+  library = result.value.items
+  restoreProject(result.value.project)
+  projectName = result.value.name
+  savedState = result.value.relinked ? '' : projectSignature(currentProject())
+  history.length = 0
+  historyIndex = -1
+  message('Projet ouvert · ' + projectName + (result.value.relinked ? ' · Enregistre les nouveaux emplacements.' : ''))
+})
+
 document.addEventListener('keydown', event => {
-  if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey ||
-      event.target.closest('input:not([type="range"]), textarea, select, [contenteditable]')) return
-  if (event.key.toLowerCase() === 'c' && !$('split').disabled) {
+  if (event.defaultPrevented || event.repeat || busy || event.metaKey) return
+  const key = event.key.toLowerCase()
+  if (event.ctrlKey && !event.altKey && ['s', 'o'].includes(key)) {
+    event.preventDefault()
+    if (key === 's') void saveProject(event.shiftKey)
+    else $('open-project').click()
+    return
+  }
+  if (event.target.closest('input:not([type="range"]), textarea, select, [contenteditable]')) return
+  if ((event.altKey || event.ctrlKey) && (key === 'z' || event.ctrlKey && key === 'y')) {
+    event.preventDefault()
+    restoreHistory(historyIndex + (event.shiftKey || key === 'y' ? 1 : -1))
+    return
+  }
+  if (!event.altKey && (key === 'c' && !event.ctrlKey || key === 'b' && event.ctrlKey) && !$('split').disabled) {
     event.preventDefault()
     $('split').click()
   }
-  if (event.key === 'Delete' && !$('remove').disabled) {
+  if (!event.ctrlKey && !event.altKey && event.key === 'Delete' && !$('remove').disabled) {
     event.preventDefault()
     $('remove').click()
+  }
+  if (!event.ctrlKey && !event.altKey && event.code === 'Space' && !event.target.closest('button') && !$('play').disabled) {
+    event.preventDefault()
+    $('play').click()
   }
 })
 
@@ -666,7 +974,7 @@ function render(mode) {
     $('progress').value = 0
     const total = timeline()
     const result = await window.editor.render({
-      clips: clips.map(({ id, start, end }) => ({ id, start, end })),
+      clips: clips.map(({ id, start, end, transition }) => ({ id, start, end, transition })),
       sounds: sounds.filter(sound => sound.offset < total)
         .map(({ id, start, end, offset, volume, fadeIn, fadeOut }) => ({ id, start, end, offset, volume, fadeIn, fadeOut })),
       caption: caption.export($('aspect').value, total), aspect: $('aspect').value
@@ -685,6 +993,8 @@ window.editor.progress(value => {
   }
 })
 draw()
+savedState = projectSignature(currentProject())
+zoomTimeline(1)
 void operation('library', async () => {
   const result = await window.editor.library()
   if (result.error) throw new Error(result.error)

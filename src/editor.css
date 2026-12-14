@@ -93,6 +93,15 @@ input[type="range"], progress { accent-color: var(--accent); }
 input[type="range"] { width: 100%; }
 .timeline { padding: 10px 12px; display: grid; gap: 5px; }
 .timeline-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#timeline-scroll { overflow-x: auto; min-width: 0; }
+#timeline-space { width: var(--timeline-width, 100%); display: grid; gap: 5px; }
+.media video, .media img { position: absolute; inset: 0; }
+.clip-label { cursor: grab; touch-action: none; }
+.clip[data-moving="true"] { opacity: .65; }
+.transition-marker {
+  position: absolute; right: 12px; bottom: 1px; border: 0; padding: 1px 5px;
+  background: #d7beff; color: #281b3a; font-size: 11px; border-radius: 4px;
+}
 #seek { width: calc(100% - 49px); margin: 3px 0 3px 49px; }
 .track { display: grid; grid-template-columns: 42px minmax(0, 1fr); align-items: center; gap: 7px; }
 .track > span { font-size: 12px; color: var(--subtle); }

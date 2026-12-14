@@ -45,6 +45,20 @@ L’affichage est mis en file après le transfert. La vitesse d’envoi dépend 
 4. Saisir le texte, choisir sa police, sa taille, sa couleur et son fond, puis le déplacer dans l’aperçu. Régler son apparition et choisir un format horizontal, vertical ou carré.
 5. **Exporter en MP4** enregistre un montage de trois minutes maximum. **Préparer pour le salon** charge le montage dans Live-Chat, puis **Envoyer au salon** le partage. Tu peux raccourcir sa durée d’affichage dans le formulaire d’envoi.
 
+Sélectionne un clip pour régler sa **Transition vers le clip suivant**. Le fondu enchaîné et les balayages gardent la durée totale du montage et les positions de l’audio. La case **Clip + son** permet de déplacer ou couper ensemble le clip et ses segments audio associés.
+
+**Enregistrer** crée un fichier de projet `.livechat`. **Ouvrir un projet** le recharge avec ses coupes, sons, textes et transitions. Le projet garde les références des fichiers d’origine dans la bibliothèque du PC.
+
+| Raccourci | Action |
+|---|---|
+| C ou Ctrl+B | Couper au curseur |
+| Alt+Z ou Ctrl+Z | Annuler |
+| Alt+Maj+Z ou Ctrl+Y | Rétablir |
+| Ctrl+molette sur la timeline | Zoomer ou dézoomer sous le pointeur |
+| Ctrl+S / Ctrl+Maj+S | Enregistrer / enregistrer sous |
+| Ctrl+O | Ouvrir un projet |
+| Suppr | Supprimer la sélection |
+
 Le montage et l’aperçu restent sur le PC pendant l’édition. Le rendu utilise le binaire [FFmpeg distribué par ffmpeg-static](https://github.com/eugeneware/ffmpeg-static). Les informations de licence et de provenance accompagnent le binaire dans les archives Windows.
 
 ## Envoyer depuis Discord

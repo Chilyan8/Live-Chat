@@ -148,7 +148,25 @@ async function renderProject(project, output, { cwd, signal, onProgress }) {
       : 'anullsrc=r=48000:cl=stereo'
     graph.push(`${audio},atrim=duration=${seconds}[a${index}]`)
   }
-  graph.push(clips.map((_clip, index) => `[v${index}][a${index}]`).join('') + `concat=n=${clips.length}:v=1:a=1[visual][original]`)
+  if (clips.some(clip => clip.transition)) {
+    graph.push(clips.map((_clip, index) => `[a${index}]`).join('') + `concat=n=${clips.length}:v=0:a=1[original]`)
+    for (const [index] of clips.entries()) graph.push(`[v${index}]settb=AVTB[q${index}]`)
+    let boundary = 0
+    let visual = '[q0]'
+    for (let index = 1; index < clips.length; index++) {
+      const previous = clips[index - 1]
+      boundary += previous.seconds
+      const next = index === clips.length - 1 ? '[visual]' : `[seq${index}]`
+      if (previous.transition) {
+        const { type, seconds } = previous.transition
+        graph.push(`${visual}tpad=stop_mode=clone:stop_duration=${seconds}[pad${index}]`)
+        graph.push(`[pad${index}][q${index}]xfade=transition=${type}:duration=${seconds}:offset=${boundary.toFixed(3)}${next}`)
+      } else graph.push(`${visual}[q${index}]concat=n=2:v=1:a=0${next}`)
+      visual = next
+    }
+  } else {
+    graph.push(clips.map((_clip, index) => `[v${index}][a${index}]`).join('') + `concat=n=${clips.length}:v=1:a=1[visual][original]`)
+  }
   if (soundtracks.length) {
     const pads = soundtracks.map((sound, index) => {
       inputs.push(...inputArgs(sound.source, { seek: sound.start }))

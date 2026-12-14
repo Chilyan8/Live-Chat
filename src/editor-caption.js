@@ -118,13 +118,17 @@ function createCaptionLayer() {
     const rect = frame.getBoundingClientRect()
     move(100 * (event.clientX - rect.left - drag.x) / rect.width, 100 * (event.clientY - rect.top - drag.y) / rect.height)
   }
-  handle.onlostpointercapture = () => { drag = null }
+  handle.onlostpointercapture = () => {
+    if (drag) handle.dispatchEvent(new Event('caption-moved'))
+    drag = null
+  }
   handle.onkeydown = event => {
     const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key]
     if (!direction) return
     event.preventDefault()
     const step = event.shiftKey ? 5 : 1
     move(number('x', 50, 0, 100) + direction[0] * step, number('y', 79, 0, 100) + direction[1] * step)
+    handle.dispatchEvent(new Event('caption-moved'))
   }
 
   return {

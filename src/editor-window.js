@@ -9,6 +9,9 @@ const { QUICKTIME, LOCAL_FORMATS, localMediaType } = require('./local-formats')
 const { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, makeMoviePreview, makeAudioPreview, readWaveform, renderProject } = require('./video-render')
 const MAX_LIBRARY_ITEMS = 250
 const MAX_SOUNDS = 24
+const TRANSITIONS = new Set(['fade', 'wipeleft', 'wiperight'])
+const CAPTION_FIELDS = ['caption', 'caption-start', 'caption-end', 'caption-font', 'caption-color',
+  'caption-size', 'caption-bold', 'caption-box', 'caption-x', 'caption-y']
 
 function mediaFilters(kinds, name) {
   const extensions = Object.values(LOCAL_FORMATS).filter(([kind]) => kinds.includes(kind)).flatMap(([, suffixes]) => suffixes)
@@ -25,13 +28,24 @@ async function localSource(file, kinds) {
   return { file, type, kind, name: path.basename(file), size: stat.size }
 }
 
+async function describeSource(file, kinds) {
+  const source = await localSource(file, kinds)
+  if (source.kind !== 'image') {
+    Object.assign(source, await inspectMedia(source, AbortSignal.timeout(15000)))
+    if (source.duration < .1 || !(source.kind === 'audio' ? source.hasAudio : source.hasVideo)) {
+      throw new Error('Média illisible.')
+    }
+  }
+  return source
+}
+
 function numeric(value, min, max) {
   if (!Number.isFinite(value) || value < min || value > max) throw new Error('Vérifie les temps et volumes du montage.')
   return Math.round(value * 1000) / 1000
 }
 
-function formatProject(input, library) {
-  if (!Array.isArray(input?.clips) || input.clips.length < 1 || input.clips.length > MAX_CLIPS) {
+function formatProject(input, library, draft = false) {
+  if (!Array.isArray(input?.clips) || (!draft && !input.clips.length) || input.clips.length > MAX_CLIPS) {
     throw new Error('Ajoute entre 1 et ' + MAX_CLIPS + ' clips au montage.')
   }
   if (!Object.hasOwn(ASPECTS, input.aspect)) throw new Error('Choisis un format d’image valide.')
@@ -43,6 +57,13 @@ function formatProject(input, library) {
     const end = numeric(clip.end, start + .099, limit + .001)
     return { source, start, seconds: Math.round((end - start) * 1000) / 1000, volume: 0 }
   })
+  for (let index = 0; index + 1 < clips.length; index++) {
+    const transition = input.clips[index].transition
+    if (!TRANSITIONS.has(transition?.type)) continue
+    const limit = Math.floor(Math.min(clips[index].seconds, clips[index + 1].seconds) * 15) / 30
+    const seconds = Math.min(limit, Math.round(numeric(transition.seconds, .1, 2) * 30) / 30)
+    if (seconds >= .099) clips[index].transition = { type: transition.type, seconds }
+  }
   const total = Math.round(clips.reduce((seconds, clip) => seconds + clip.seconds, 0) * 1000) / 1000
   if (total > MAX_PROJECT_SECONDS) throw new Error('La durée maximale est de ' + MAX_PROJECT_SECONDS + ' secondes.')
   if (!Array.isArray(input.sounds) || input.sounds.length > MAX_SOUNDS) throw new Error('Limite de ' + MAX_SOUNDS + ' segments audio.')
@@ -57,11 +78,11 @@ function formatProject(input, library) {
     return {
       source, start, end,
       fadeIn: numeric(sound.fadeIn ?? 0, 0, length), fadeOut: numeric(sound.fadeOut ?? 0, 0, length),
-      offset: numeric(sound.offset, 0, Math.max(0, total - .001)), volume: numeric(sound.volume, 0, 100)
+      offset: numeric(sound.offset, 0, draft ? MAX_PROJECT_SECONDS : Math.max(0, total - .001)), volume: numeric(sound.volume, 0, 100)
     }
   })
   let caption
-  if (input.caption) {
+  if (input.caption && !draft) {
     const start = numeric(input.caption.start, 0, total)
     const { image } = input.caption
     if (typeof image !== 'string' || image.length > 2_500_000) throw new Error('Texte à l’écran invalide.')
@@ -72,6 +93,22 @@ function formatProject(input, library) {
     caption = { png, start, end: numeric(input.caption.end, start + .099, total) }
   }
   return { clips, soundtracks, caption, aspect: input.aspect, total }
+}
+
+function projectState(input, library) {
+  formatProject(input, library, true)
+  const getGroup = item => typeof item.group === 'string' && /^[a-f0-9-]{36}$/.test(item.group) ? item.group : undefined
+  const clips = input.clips.map(({ id, start, end, group, transition }) => ({
+    id, start, end, group: getGroup({ group }),
+    ...(TRANSITIONS.has(transition?.type) && { transition: { type: transition.type, seconds: numeric(transition.seconds, .1, 2) } })
+  }))
+  const sounds = input.sounds.map(({ id, start, end, offset, volume, fadeIn, fadeOut, group }) =>
+    ({ id, start, end, offset, volume, fadeIn, fadeOut, group: getGroup({ group }) }))
+  const caption = Object.fromEntries(CAPTION_FIELDS.map(id => {
+    const value = input.captionFields?.[id]
+    return [id, typeof value === 'string' ? value.slice(0, 160) : value === true]
+  }))
+  return { clips, sounds, aspect: input.aspect, captionFields: caption, position: numeric(input.position ?? 0, 0, MAX_PROJECT_SECONDS) }
 }
 
 async function renderTemporary(project, { signal, onProgress }) {
@@ -105,6 +142,7 @@ function createEditor({ canOpen, onAttach }) {
   let previewRoot, preparingPreview
   let audioQueue = Promise.resolve()
   let waveformQueue = Promise.resolve()
+  let projectFile
   const previewJobs = new Set()
   const libraryPath = () => path.join(app.getPath('userData'), 'editor-library.json')
   const list = () => [...library].map(([id, source]) => ({
@@ -163,6 +201,76 @@ function createEditor({ canOpen, onAttach }) {
     await loadLibrary()
     return list()
   })
+  const projectFilter = [{ name: 'Projet Live-Chat', extensions: ['livechat'] }]
+  handler('save-project', (input, saveAs) => editLibrary(async () => {
+    const project = projectState(input, library)
+    let target = projectFile
+    if (!target || saveAs) {
+      const { canceled, filePath } = await dialog.showSaveDialog(window, {
+        defaultPath: target || 'Montage Live-Chat.livechat', filters: projectFilter
+      })
+      if (canceled) return undefined
+      target = /\.livechat$/i.test(filePath) ? filePath : filePath + '.livechat'
+    }
+    const media = Object.fromEntries([...new Set([...project.clips, ...project.sounds].map(item => item.id))]
+      .map(id => [id, library.get(id).file]))
+    const temporary = path.join(path.dirname(target), '.live-chat-' + randomUUID() + '.tmp')
+    try {
+      await fs.writeFile(temporary, JSON.stringify({ version: 1, media, project }), { flag: 'wx' })
+      await fs.rename(temporary, target)
+    } finally { await fs.rm(temporary, { force: true }).catch(() => {}) }
+    projectFile = target
+    return path.basename(target)
+  }))
+  handler('open-project', dirty => editLibrary(async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, { properties: ['openFile'], filters: projectFilter })
+    if (canceled) return undefined
+    const file = filePaths[0]
+    if ((await fs.stat(file)).size > 512_000) throw new Error('Ce fichier projet est trop volumineux.')
+    const stored = JSON.parse(await fs.readFile(file, 'utf8'))
+    if (stored?.version !== 1 || !Array.isArray(stored.project?.clips) || stored.project.clips.length > MAX_CLIPS ||
+        !Array.isArray(stored.project?.sounds) || stored.project.sounds.length > MAX_SOUNDS) {
+      throw new Error('Fichier projet Live-Chat non reconnu.')
+    }
+    const next = new Map(library)
+    const byPath = new Map([...next].map(([id, source]) => [source.file.toLowerCase(), id]))
+    const resolved = new Map()
+    let updated = false
+    for (const item of [...stored.project.clips, ...stored.project.sounds]) {
+      const original = stored.media?.[item?.id]
+      const kind = typeof original === 'string' && LOCAL_FORMATS[localMediaType(original)]?.[0]
+      if (!kind || !path.isAbsolute(original)) throw new Error('Référence de média invalide dans le projet.')
+      if (!resolved.has(original)) {
+        let id = byPath.get(original.toLowerCase())
+        const source = next.get(id)
+        if (!source || !(await fs.stat(source.file).catch(() => null))?.isFile()) {
+          const replacement = await dialog.showOpenDialog(window, {
+            title: 'Retrouver ' + path.basename(original),
+            properties: ['openFile'], filters: mediaFilters([kind], 'Média du projet')
+          })
+          if (replacement.canceled) return undefined
+          const found = await describeSource(replacement.filePaths[0], [kind])
+          id = byPath.get(found.file.toLowerCase()) || id || randomUUID()
+          if (!next.has(id) && next.size >= MAX_LIBRARY_ITEMS) throw new Error('La bibliothèque est pleine.')
+          next.set(id, found)
+          updated = true
+        }
+        resolved.set(original, id)
+      }
+      item.id = resolved.get(original)
+    }
+    const project = projectState(stored.project, next)
+    if (dirty) {
+      const choice = await dialog.showMessageBox(window, {
+        type: 'question', buttons: ['Annuler', 'Ouvrir le projet'], cancelId: 0, defaultId: 0,
+        message: 'Remplacer le montage en cours ?'
+      })
+      if (choice.response !== 1) return undefined
+    }
+    if (updated) await saveLibrary(next)
+    projectFile = file
+    return { name: path.basename(file), project, items: list(), relinked: updated }
+  }))
   async function cachedPreview(cache, source, extension, prepare) {
     if (cache.has(source)) return cache.get(source)
     previewRoot ??= fs.mkdtemp(path.join(app.getPath('temp'), 'live-chat-preview-'))
@@ -235,13 +343,7 @@ function createEditor({ canOpen, onAttach }) {
       const existing = paths.get(key)
       if (!existing && next.size >= MAX_LIBRARY_ITEMS) { skipped++; continue }
       try {
-        const source = await localSource(file, kinds)
-        if (source.kind !== 'image') {
-          Object.assign(source, await inspectMedia(source, AbortSignal.timeout(15000)))
-          if (source.duration < .1 || !(source.kind === 'audio' ? source.hasAudio : source.hasVideo)) {
-            throw new Error('Média illisible.')
-          }
-        }
+        const source = await describeSource(file, kinds)
         const id = existing || randomUUID()
         next.set(id, source)
         paths.set(key, id)
