@@ -200,7 +200,7 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
 
   function limitPublicSends(request) {
     const now = Date.now()
-    const ip = String(request.headers['cf-connecting-ip'] || request.socket.remoteAddress).slice(0, 64)
+    const ip = (request.headers['x-forwarded-for']?.split(',').at(-1).trim() || request.socket.remoteAddress).slice(0, 64)
     let usage = clients.get(ip)
     if (!usage || usage.until <= now) {
       prune(now)

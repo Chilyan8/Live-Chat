@@ -1,14 +1,13 @@
 const { spawn, execFileSync } = require('node:child_process')
 const path = require('node:path')
-const { Resolver } = require('node:dns/promises')
+const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { startRelay } = require('../src/relay')
-const { REPOSITORY, DIRECTORY_BRANCH, DIRECTORY_FILE, publicRoomEntry } = require('../src/public-room')
+const { REPOSITORY, DIRECTORY_BRANCH, DIRECTORY_FILE, validPublicOrigin, publicRoomEntry } = require('../src/public-room')
 const { AUTOMATIC_UPDATE_VERSION, checkForUpdate, compareVersions } = require('../src/updates')
 
 const root = path.resolve(__dirname, '..')
 const stop = new AbortController()
-const resolver = new Resolver({ timeout: 2000, tries: 1 })
 const api = 'https://api.github.com/repos/' + REPOSITORY
 const directoryRoute = '/contents/' + DIRECTORY_FILE
 
@@ -57,29 +56,35 @@ async function publishDirectory(token, origin, key) {
 }
 
 function openTunnel(origin) {
-  const child = spawn(path.join(root, 'vendor', 'cloudflared.exe'),
-    ['tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', origin],
-    { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
-  let output = ''
+  const { port } = new URL(origin)
+  const child = spawn('ssh.exe', [
+    '-F', 'none', '-T', '-o', 'BatchMode=yes', '-o', 'IdentityAgent=none', '-o', 'IdentityFile=none',
+    '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=scripts/localhost-run.hosts',
+    '-o', 'ExitOnForwardFailure=yes', '-o', 'ConnectTimeout=15',
+    '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
+    '-R', '80:127.0.0.1:' + port, 'nokey@localhost.run', '--', '--output', 'json'
+  ], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
   let publicOrigin
   let exited = false
-  const scan = chunk => {
-    if (publicOrigin) return
-    output = (output + chunk.toString()).slice(-8192)
-    publicOrigin = output.match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com\b/)?.[0]
-  }
-  child.stdout.on('data', scan)
-  child.stderr.on('data', scan)
-  child.once('error', () => { exited = true })
+  createInterface({ input: child.stdout }).on('line', line => {
+    let event
+    try { event = JSON.parse(line) } catch { return }
+    if (event?.type !== 'run.localhost.tunnel.registered') return
+    const candidate = 'https://' + event.subject
+    if (!validPublicOrigin(candidate)) return
+    publicOrigin = candidate
+    console.log('Tunnel localhost.run · ' + candidate)
+  })
+  child.stderr.resume()
+  child.once('error', error => { exited = true; console.error(error.message) })
   child.once('exit', () => { exited = true })
   return { child, origin: () => publicOrigin, exited: () => exited }
 }
 
-async function healthy(origin, waitForDns) {
+async function healthy(origin) {
   try {
-    if (waitForDns) await resolver.resolve4(new URL(origin).hostname)
     const response = await fetch(origin + '/health', {
-      signal: AbortSignal.any([stop.signal, AbortSignal.timeout(2500)])
+      redirect: 'error', signal: AbortSignal.any([stop.signal, AbortSignal.timeout(12_000)])
     })
     return response.ok && (await response.json()).ok === true
   } catch {
@@ -88,17 +93,18 @@ async function healthy(origin, waitForDns) {
 }
 
 async function main() {
-  if (process.platform !== 'win32') throw new Error('Ce lanceur utilise cloudflared.exe sur Windows.')
   const token = credential()
-  let minimum = null
+  // Keep the installed version as a floor even if GitHub is offline at startup.
+  let minimum = require('../package.json').version
   const checkVersion = async () => {
     const release = await checkForUpdate('0.0.0').catch(() => null)
     if (release && compareVersions(release.version, AUTOMATIC_UPDATE_VERSION) >= 0 &&
-        (!minimum || compareVersions(release.version, minimum) === 1)) {
+        compareVersions(release.version, minimum) === 1) {
       minimum = release.version
       console.log('Version minimale du salon public · ' + minimum)
     }
   }
+  console.log('Version du relais · ' + minimum)
   await checkVersion()
   const relay = await startRelay({ publicRoom: true, port: 37121, minimumVersion: () => minimum })
   const versionTimer = setInterval(checkVersion, 3 * 60_000)
@@ -106,23 +112,35 @@ async function main() {
     while (!stop.signal.aborted) {
       const tunnel = openTunnel(relay.origin)
       try {
-        const until = Date.now() + 55_000
-        let origin
-        while (!tunnel.exited() && Date.now() < until) {
-          const candidate = tunnel.origin()
-          if (candidate && await healthy(candidate, true)) {
-            origin = candidate
-            break
-          }
-          await delay(1200, undefined, { signal: stop.signal })
-        }
-        if (!origin) throw new Error('Le tunnel n’est pas devenu accessible.')
-        await publishDirectory(token, origin, relay.key)
-        console.log('Salon public prêt · ' + origin)
+        const deadline = Date.now() + 60_000
+        let published
         let failures = 0
-        while (!tunnel.exited() && failures < 3) {
-          await delay(20_000, undefined, { signal: stop.signal })
-          failures = await healthy(origin, false) ? 0 : failures + 1
+        while (!tunnel.exited() && !stop.signal.aborted) {
+          const origin = tunnel.origin()
+          if (!origin) {
+            if (Date.now() > deadline) throw new Error('Aucune adresse reçue de localhost.run.')
+            await delay(1000, undefined, { signal: stop.signal })
+            continue
+          }
+          if (!await healthy(origin)) {
+            if (++failures >= 4) throw new Error('Le tunnel ne répond plus.')
+          } else {
+            failures = 0
+            if (origin !== published && origin === tunnel.origin() && !tunnel.exited()) {
+              try {
+                await publishDirectory(token, origin, relay.key)
+                published = origin
+                console.log('Salon public prêt · ' + origin)
+              } catch (error) {
+                if (!stop.signal.aborted) console.error('Publication à réessayer : ' + error.message)
+              }
+            }
+          }
+          // A free domain can rotate without the SSH process closing.
+          for (let i = 0; i < (origin === published ? 20 : 6) &&
+              !tunnel.exited() && origin === tunnel.origin(); i++) {
+            await delay(1000, undefined, { signal: stop.signal })
+          }
         }
       } catch (error) {
         if (!stop.signal.aborted) console.error(error.message)

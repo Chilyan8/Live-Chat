@@ -17,9 +17,11 @@ Le PC qui crée un salon privé doit rester allumé et garder l’application ou
 
 ## Salon public
 
-Sur le PC hôte du projet, **npm run room:public** démarre le relais public. Git doit déjà être connecté à GitHub sur ce PC avec accès en écriture à Chilyan8/Live-Chat, et le binaire cloudflared doit être installé comme pour le développement. Le script actualise l’adresse du salon dans la branche `salon-public` quand le tunnel change. Les autres PC retrouvent automatiquement cette adresse.
+À partir de la version 1.7.1, le salon public utilise [localhost.run](https://localhost.run/docs) via le client OpenSSH de Windows. Sur le PC hôte du projet, **npm run room:public** démarre le relais. Git doit déjà être connecté à GitHub avec accès en écriture à Chilyan8/Live-Chat. Le script vérifie la clé SSH du service puis actualise l’adresse du salon dans la branche `salon-public` quand le tunnel change. Les autres PC retrouvent automatiquement cette adresse. Le service gratuit peut ralentir les transferts ou changer d’adresse. Les en-têtes HTTP peuvent révéler l’adresse IP publique du PC hôte aux visiteurs.
 
-Le relais public tourne indépendamment de la fenêtre Live-Chat. Le PC hôte doit rester allumé et connecté à Internet. Après un redémarrage du PC, relancer la commande pour remettre le salon en ligne. Les messages du salon sont visibles par l’ensemble de ses participants.
+Le relais public tourne indépendamment de la fenêtre Live-Chat. Le PC hôte doit rester allumé, éveillé et connecté à Internet. Les messages du salon sont visibles par l’ensemble de ses participants.
+
+Sur le PC hôte configuré avec la tâche Windows `Live-Chat Public Room`, le relais démarre à l’ouverture de session. Le Planificateur tente un démarrage chaque minute et ignore les demandes si la tâche est déjà active. Garder la session ouverte. Les journaux se trouvent dans `%LOCALAPPDATA%\Live-Chat\public-room.out.log` et `public-room.err.log`. Attendre la ligne « Salon public prêt » pour confirmer que le tunnel répond et que son adresse a été publiée. Sur un PC sans cette tâche, relancer `npm run room:public` après redémarrage.
 
 ## Formats et lecture
 

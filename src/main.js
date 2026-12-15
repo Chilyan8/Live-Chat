@@ -122,7 +122,7 @@ function connect(origin, key, isPublic = false) {
     if (room !== connection) return
     const socket = new WebSocket(events, {
       headers: { Authorization: 'Bearer ' + key, 'X-Live-Chat-Version': app.getVersion() },
-      handshakeTimeout: 8000, maxPayload: 48 * 1024
+      handshakeTimeout: isPublic ? 20000 : 8000, maxPayload: 48 * 1024
     })
     connection.socket = socket
     let refused = false
@@ -143,10 +143,21 @@ function connect(origin, key, isPublic = false) {
       socket.terminate()
     })
     socket.on('open', () => {
+      if (room !== connection) return socket.close()
+      publicUnavailable = false
       connection.connected = true
       connection.attempts = 0
       reportState()
     })
+    let watchdog
+    function resetWatchdog() {
+      clearTimeout(watchdog)
+      watchdog = setTimeout(() => socket.terminate(), 55000)
+    }
+    if (isPublic) {
+      socket.on('open', resetWatchdog)
+      socket.on('ping', resetWatchdog)
+    }
     socket.on('message', raw => {
       if (room !== connection) return
       let message
@@ -162,7 +173,9 @@ function connect(origin, key, isPublic = false) {
     })
     socket.on('error', () => {})
     socket.on('close', () => {
+      clearTimeout(watchdog)
       if (room !== connection) return
+      if (isPublic) publicUnavailable = true
       connection.connected = false
       connection.count = 0
       reportState()

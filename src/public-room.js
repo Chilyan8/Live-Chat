@@ -5,9 +5,12 @@ const DIRECTORY_URL = 'https://raw.githubusercontent.com/' + REPOSITORY + '/refs
 const DIRECTORY_API = 'https://api.github.com/repos/' + REPOSITORY + '/contents/' + DIRECTORY_FILE + '?ref=' + DIRECTORY_BRANCH
 let lastApiLookup = 0
 
+function validPublicOrigin(origin) {
+  return typeof origin === 'string' && /^https:\/\/[a-z0-9-]{1,63}\.(?:app\.)?lhr\.life$/.test(origin)
+}
+
 function publicRoomEntry(data) {
-  if (data?.version !== 1 || typeof data.origin !== 'string' ||
-      !/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(data.origin) ||
+  if (data?.version !== 1 || !validPublicOrigin(data.origin) ||
       typeof data.key !== 'string' || !/^[a-zA-Z0-9_-]{32}$/.test(data.key)) {
     throw new Error('Le salon public est indisponible.')
   }
@@ -25,7 +28,8 @@ async function fetchEntry(url, signal, accept) {
 }
 
 async function findPublicRoom(signal, previousOrigin) {
-  const entry = await fetchEntry(DIRECTORY_URL, signal, 'application/json').catch(() => null)
+  const url = previousOrigin ? DIRECTORY_URL + '?retry=' + Math.floor(Date.now() / 15000) : DIRECTORY_URL
+  const entry = await fetchEntry(url, signal, 'application/json').catch(() => null)
   if (entry && entry.origin !== previousOrigin) return entry
   if (!signal.aborted && Date.now() - lastApiLookup >= 60_000) {
     lastApiLookup = Date.now()
@@ -36,4 +40,4 @@ async function findPublicRoom(signal, previousOrigin) {
   throw new Error('Le salon public est indisponible.')
 }
 
-module.exports = { REPOSITORY, DIRECTORY_BRANCH, DIRECTORY_FILE, publicRoomEntry, findPublicRoom }
+module.exports = { REPOSITORY, DIRECTORY_BRANCH, DIRECTORY_FILE, validPublicOrigin, publicRoomEntry, findPublicRoom }
