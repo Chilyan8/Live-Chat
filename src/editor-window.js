@@ -92,7 +92,7 @@ function formatProject(input, library, draft = false) {
         png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) throw new Error('Texte à l’écran invalide.')
     caption = { png, start, end: numeric(input.caption.end, start + .099, total) }
   }
-  return { clips, soundtracks, caption, aspect: input.aspect, total }
+  return { clips, soundtracks, caption, aspect: input.aspect, quality: input.uhd === true ? 'uhd' : undefined, total }
 }
 
 function projectState(input, library) {
@@ -108,7 +108,7 @@ function projectState(input, library) {
     const value = input.captionFields?.[id]
     return [id, typeof value === 'string' ? value.slice(0, 160) : value === true]
   }))
-  return { clips, sounds, aspect: input.aspect, captionFields: caption, position: numeric(input.position ?? 0, 0, MAX_PROJECT_SECONDS) }
+  return { clips, sounds, aspect: input.aspect, uhd: input.uhd === true, captionFields: caption, position: numeric(input.position ?? 0, 0, MAX_PROJECT_SECONDS) }
 }
 
 async function renderTemporary(project, { signal, onProgress }) {

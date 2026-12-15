@@ -18,8 +18,12 @@ let quickKind = ''
 let quickFolder = ''
 let editingClip
 let freePlacement
+let wallpaperOptions = ''
+let wallpaperVisible = true
+let wallpaperCovered = false
 const pages = ['chat', 'rooms', 'settings', 'admin']
 const anchors = { t: 0, m: 50, b: 100, l: 0, c: 50, r: 100 }
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
 const fileHint = () => 'Image, GIF, vidéo ou son · ' + (state.publicMode ? '100 Mo max.' : '2 Go max.')
 
@@ -46,6 +50,36 @@ function notice(text, error = false) {
   $('notice').dataset.error = error
 }
 
+function playWallpaper() {
+  const video = $('animated-wallpaper')
+  if (video.hidden || !wallpaperVisible || wallpaperCovered || document.hidden || reducedMotion.matches) video.pause()
+  else if (video.paused) void video.play().catch(() => {})
+}
+
+function refreshWallpaper(theme) {
+  const anime = theme === 'anime'
+  $('wallpaper-settings').hidden = !anime
+  const video = $('animated-wallpaper')
+  const source = anime && !state.update ? state.wallpaper?.url ?? null : null
+  if (source !== video.getAttribute('src')) {
+    if (source) video.src = source
+    else {
+      video.removeAttribute('src')
+      video.load()
+    }
+  }
+  video.hidden = !source
+  if (!anime || !state.wallpaper) return
+  const select = $('wallpaper-choice')
+  const options = JSON.stringify(state.wallpaper.choices)
+  if (options !== wallpaperOptions) {
+    select.replaceChildren(...state.wallpaper.choices.map(([id, name]) => new Option(name, id)))
+    wallpaperOptions = options
+  }
+  select.value = state.wallpaper.selected
+  playWallpaper()
+}
+
 function refresh(next = state) {
   state = next
   $('app-version').textContent = state.version ? 'Version ' + state.version : ''
@@ -55,8 +89,10 @@ function refresh(next = state) {
   $('open-admin').hidden = !state.admin
   for (const id of pages) $('open-' + id).setAttribute('aria-pressed', id === page)
   const preferences = state.settings || {}
-  document.documentElement.dataset.theme = preferences.theme || 'dark'
-  $('theme').value = preferences.theme || 'dark'
+  const theme = preferences.theme || 'glass'
+  document.documentElement.dataset.theme = theme
+  $('theme').value = theme
+  refreshWallpaper(theme)
   $('hud').value = preferences.hud || 100
   $('hud-size').value = $('hud').value + ' %'
   document.documentElement.style.setProperty('--interface-scale', Number($('hud').value) / 100)
@@ -92,6 +128,7 @@ function refresh(next = state) {
   $('mute').setAttribute('aria-pressed', !!state.muted)
   $('pause').setAttribute('aria-pressed', !!state.paused)
   $('send').disabled = !state.connected || state.sendBlocked || sending
+  $('send-uhd').disabled = sending
   $('send').title = state.sendBlocked ? 'Envois bloqués par un admin' : ''
   const sanction = $('sanction-dialog')
   if (!state.sendBlocked && sanction.open && sanction.dataset.kind === 'mute') sanction.close()
@@ -174,6 +211,34 @@ function showQuickFolders() {
   $('clip-folder-options').replaceChildren(...folders.map(folder => new Option(folder, folder)))
 }
 
+function animateClipSelection(source, title) {
+  if (reducedMotion.matches || page !== 'chat') return
+  const from = source.getBoundingClientRect()
+  const to = $('virtual-screen').getBoundingClientRect()
+  if (!from.width || !to.width || from.bottom <= 0 || from.top >= innerHeight ||
+      to.bottom <= 0 || to.top >= innerHeight) return
+
+  document.querySelector('.clip-transfer')?.remove()
+  const zoom = Number(getComputedStyle(document.documentElement).zoom) || 1
+  const width = Math.min(from.width / zoom, 190)
+  const endX = to.left + (to.width - width * zoom) / 2
+  const endY = Math.min(to.top + to.height / 2, innerHeight - 22)
+  const chip = document.createElement('span')
+  chip.className = 'clip-transfer'
+  chip.setAttribute('aria-hidden', 'true')
+  chip.textContent = title
+  chip.style.left = from.left / zoom + 'px'
+  chip.style.top = (from.top + 6) / zoom + 'px'
+  chip.style.width = width + 'px'
+  document.body.append(chip)
+  const remove = () => chip.remove()
+  chip.animate([
+    { opacity: 0, transform: 'translateY(3px) scale(.97)' },
+    { opacity: 1, transform: 'translateY(-3px) scale(1)', offset: .19 },
+    { opacity: 0, transform: `translate(${(endX - from.left) / zoom}px, ${(endY - from.top - 6) / zoom}px) scale(.85)` }
+  ], { duration: 390, easing: 'cubic-bezier(.22, 1, .36, 1)' }).finished.then(remove, remove)
+}
+
 function showQuickItems(items) {
   if (items) {
     quickItems = items
@@ -189,8 +254,9 @@ function showQuickItems(items) {
   $('quick-empty').textContent = query || quickKind ? 'Aucun clip trouvé.'
     : quickFolder ? 'Ce dossier est vide. Tu peux y importer des clips.'
       : 'Importe des vidéos ou des sons pour préparer des envois.'
-  $('quick-list').replaceChildren(...visible.map(item => {
+  $('quick-list').replaceChildren(...visible.map((item, index) => {
     const row = document.createElement('li')
+    if (index < 7) row.style.setProperty('--clip-delay', index * 36 + 'ms')
     const select = document.createElement('button')
     select.type = 'button'
     select.className = 'quiet quick-select'
@@ -212,6 +278,7 @@ function showQuickItems(items) {
       if (result?.value) {
         notice('Clip ajouté au formulaire.')
         if (page === 'chat') $('caption-text').focus()
+        animateClipSelection(select, title)
       }
     }
     const remove = document.createElement('button')
@@ -303,14 +370,39 @@ $('clip-edit').onsubmit = async event => {
   }
 }
 
+$('nav-toggle').onclick = () => {
+  const toggle = $('nav-toggle')
+  const expanded = toggle.getAttribute('aria-expanded') !== 'true'
+  const label = expanded ? 'Replier le menu' : 'Déplier le menu'
+  toggle.setAttribute('aria-expanded', expanded)
+  toggle.setAttribute('aria-label', label)
+  toggle.title = label
+  $('pages').dataset.expanded = expanded
+}
+
 for (const id of pages) $('open-' + id).onclick = async () => {
   page = id
   refresh()
   if (id === 'admin') await loadAdmin()
 }
 
-for (const [id, key] of [['theme', 'theme'], ['hud', 'hud'], ['game-mode', 'game'], ['hide-own', 'hideOwn'], ['silent-send', 'silentSend']]) {
+for (const [id, key] of [['theme', 'theme'], ['wallpaper-choice', 'wallpaper'], ['hud', 'hud'], ['game-mode', 'game'], ['hide-own', 'hideOwn'], ['silent-send', 'silentSend']]) {
   $(id).onchange = () => call('save-settings', { [key]: $(id).type === 'checkbox' ? $(id).checked : $(id).value })
+}
+document.addEventListener('visibilitychange', playWallpaper)
+reducedMotion.addEventListener('change', playWallpaper)
+$('wallpaper-choice').addEventListener('change', () => { $('wallpaper-status').textContent = '' })
+$('wallpaper-import').onclick = async () => {
+  const button = $('wallpaper-import')
+  button.disabled = true
+  $('wallpaper-status').textContent = 'Préparation du fond en 4K à 60 i/s…'
+  try {
+    const result = await call('wallpaper-import')
+    $('wallpaper-status').textContent = result?.value ? 'Fond personnalisé enregistré.' : ''
+  } finally { button.disabled = false }
+}
+$('animated-wallpaper').onerror = () => {
+  if ($('animated-wallpaper').getAttribute('src')) $('wallpaper-status').textContent = 'Le fond vidéo ne peut pas être lu.'
 }
 $('hud').oninput = () => { $('hud-size').value = $('hud').value + ' %' }
 $('stop-show').onclick = async () => {
@@ -519,6 +611,7 @@ function showAttachment(item) {
   } else $('file-name').textContent = fileHint()
   $('remove').hidden = !attached
   $('soundtrack').hidden = item?.kind !== 'image'
+  $('send-quality').hidden = item?.kind !== 'video' && !item?.gif
   showSoundtrack('')
   updateDuration(true)
   drawPlacement()
@@ -604,9 +697,18 @@ $('compose').onsubmit = async event => {
   notice('Envoi en cours…')
   const result = await call('broadcast', {
     text: $('caption-text').value, position, caption: $('caption').value,
-    seconds: $('seconds').value, size: $('size').value, volume: $('volume').value, ...freePlacement
+    seconds: $('seconds').value, size: $('size').value, volume: $('volume').value,
+    uhd: !$('send-quality').hidden && $('send-uhd').checked, ...freePlacement
   })
-  if (result) notice('Message ajouté à la file du salon.')
+  if (result) {
+    notice('Message ajouté à la file du salon.')
+    if (!reducedMotion.matches && page === 'chat') {
+      $('send').animate([
+        { transform: 'scale(.985)', filter: 'brightness(1.18)' },
+        { transform: 'scale(1)', filter: 'brightness(1)' }
+      ], { duration: 340, easing: 'cubic-bezier(.22, 1, .36, 1)' })
+    }
+  }
   sending = false
   refresh()
 }
@@ -622,6 +724,14 @@ $('discord-stop').onclick = async () => {
   if (await call('discord-disconnect')) $('discord-status').textContent = 'Discord déconnecté.'
 }
 window.desktop.on('room-state', refresh)
+window.desktop.on('wallpaper-visible', visible => {
+  wallpaperVisible = visible
+  playWallpaper()
+})
+window.desktop.on('wallpaper-covered', covered => {
+  wallpaperCovered = covered
+  playWallpaper()
+})
 window.desktop.on('attachment', showAttachment)
 window.desktop.on('attachment-thumbnail', data => {
   $('virtual-media').src = data
@@ -632,7 +742,7 @@ window.desktop.on('mix-progress', value => {
   if (sending) notice('Préparation de l’image et du son… ' + value + ' %')
 })
 window.desktop.on('movie-progress', value => {
-  if (sending) notice('Conversion de la vidéo MOV… ' + value + ' %')
+  if (sending) notice('Préparation de la vidéo… ' + value + ' %')
 })
 window.desktop.on('notice', message => notice(message, true))
 window.desktop.on('room-sanction', ({ kind, reason }) => {

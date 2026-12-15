@@ -1,11 +1,13 @@
 const fs = require('node:fs/promises')
+const { wallpaperId } = require('./wallpapers')
 
-const themes = ['dark', 'light', 'night', 'wood', 'space']
+const themes = ['glass', 'anime', 'dark', 'light', 'night', 'wood', 'space']
 
 function normalizeSettings(input) {
   const scale = Number(input?.hud)
   return {
-    theme: themes.includes(input?.theme) ? input.theme : 'dark',
+    theme: themes.includes(input?.theme) ? input.theme : 'glass',
+    wallpaper: wallpaperId(input?.wallpaper),
     hud: Number.isFinite(scale) ? Math.min(140, Math.max(70, Math.round(scale))) : 100,
     game: input?.game === true,
     hideOwn: input?.hideOwn === true,

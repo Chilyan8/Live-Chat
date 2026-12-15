@@ -1,8 +1,9 @@
-const { app, BrowserWindow, dialog, ipcMain, clipboard, screen, shell, nativeImage, globalShortcut } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, clipboard, screen, shell, nativeImage, globalShortcut, protocol, net } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs/promises')
 const { spawn } = require('node:child_process')
 const { Resolver } = require('node:dns/promises')
+const { pathToFileURL } = require('node:url')
 const { WebSocket } = require('ws')
 const { address, AVATAR_MAX_LENGTH, PUBLIC_ROOM_FILE_LIMIT, normalize, normalizeProfile, POSITIONS, videoSeconds } = require('./protocol')
 const { startRelay } = require('./relay')
@@ -19,7 +20,10 @@ const { inspectMedia, mediaThumbnail } = require('./video-render')
 const { createQuickMedia } = require('./quick-media')
 const { localToken } = require('./room-access')
 const { desktopSettings, normalizeSettings } = require('./desktop-settings')
+const { WALLPAPER_SCHEME, createWallpapers } = require('./wallpapers')
 const tunnelDns = new Resolver({ timeout: 1500, tries: 1 })
+
+protocol.registerSchemesAsPrivileged([{ scheme: WALLPAPER_SCHEME, privileges: { standard: true, secure: true, stream: true } }])
 
 let panel, overlay, room, relay, tunnel, publicAddress, closeDiscord, selectedFile
 let hosting = false
@@ -38,6 +42,7 @@ let paused = false
 let tiktokFallback
 let profile
 let savingProfile = false
+let importingWallpaper = false
 let sending = false
 let selectedAudio
 let device
@@ -50,6 +55,7 @@ const fileAt = name => path.join(__dirname, name)
 const profilePath = () => path.join(app.getPath('userData'), 'profile.json')
 const quickMedia = createQuickMedia(() => app.getPath('userData'))
 const preferences = desktopSettings(() => path.join(app.getPath('userData'), 'settings.json'))
+const wallpapers = createWallpapers(() => app.getPath('userData'))
 const panelSend = (channel, value) => {
   if (panel && !panel.isDestroyed()) panel.webContents.send(channel, value)
 }
@@ -63,7 +69,7 @@ const state = () => ({
   version: app.getVersion(),
   origin: room?.origin || '', connected: !!room?.connected, count: room?.count || 0, members: room?.members,
   hosting: !!relay, publicAddress: publicAddress || '', muted, paused, publicMode, publicUnavailable,
-  discord: !!closeDiscord, update: updateState, settings,
+  discord: !!closeDiscord, update: updateState, settings, wallpaper: wallpapers.describe(settings.wallpaper),
   admin: !!room?.admin, sendBlocked: !!room?.sendBlocked, lastShow: room?.controls ? room.lastShow : undefined
 })
 const reportState = () => panelSend('room-state', state())
@@ -81,7 +87,7 @@ function setAttachment(source) {
   selectedAudio = null
   const kind = LOCAL_FORMATS[source?.type]?.[0]
   const attachment = source && {
-    name: source.label || source.name || path.basename(source.file), size: source.size, kind,
+    name: source.label || source.name || path.basename(source.file), size: source.size, kind, gif: source.type === 'image/gif',
     ...(kind === 'video' && source.duration && { seconds: videoSeconds(undefined, source.duration) })
   }
   panelSend('attachment', attachment)
@@ -155,7 +161,7 @@ function connect(origin, key, isPublic = false) {
   const events = new URL('/events', origin)
   events.protocol = events.protocol === 'https:' ? 'wss:' : 'ws:'
 
-  function display(event) {
+  function display(event, catchUp = false) {
     if (paused || !event || !['video', 'audio', 'image', 'text', 'tiktok'].includes(event.kind)) return
     const own = event.own === true || connection.ownShows.has(event.id)
     if (settings.hideOwn && own) return
@@ -165,7 +171,7 @@ function connect(origin, key, isPublic = false) {
     overlaySend('show-media', {
       id: event.id, kind: event.kind, ...normalize(event),
       own,
-      fileSize: event.fileSize, publicRoom: isPublic,
+      fileSize: event.fileSize, publicRoom: isPublic, catchUp,
       tiktok: event.tiktok,
       startAt: event.startAt - connection.offset, endsAt: event.endsAt - connection.offset,
       url: new URL('/media/' + event.id, origin).href
@@ -268,7 +274,7 @@ function connect(origin, key, isPublic = false) {
           : undefined
         reportState()
       }
-      if (Array.isArray(message.pending)) message.pending.slice(0, 5).forEach(display)
+      if (Array.isArray(message.pending)) message.pending.slice(0, 5).forEach(event => display(event, true))
       if (message.event) display(message.event)
     })
     socket.on('error', () => {})
@@ -567,17 +573,16 @@ async function broadcast(input, source, soundtrack) {
     if (LOCAL_FORMATS[source?.type]?.[0] === 'video' && source.duration) {
       options.seconds = videoSeconds(input.seconds, source.duration)
     }
-    if (source?.type === QUICKTIME) {
-      const { signal } = current.abort
-      panelSend('movie-progress', 0)
+    const uhd = input.uhd === true && (LOCAL_FORMATS[source?.type]?.[0] === 'video' || source?.type === 'image/gif')
+    if (uhd || source?.type === QUICKTIME || soundtrack) {
+      const progressEvent = soundtrack ? 'mix-progress' : 'movie-progress'
+      panelSend(progressEvent, 0)
       clip = await renderTemporary({
-        clips: [{ source, start: 0, seconds: options.seconds, volume: 100 }]
-      }, { signal, onProgress: progress => panelSend('movie-progress', progress) })
-    } else if (soundtrack) {
-      clip = await renderTemporary({
-        clips: [{ source, start: 0, seconds: options.seconds, volume: 0 }],
-        soundtrack: { source: soundtrack, start: 0, offset: 0, volume: 100 }
-      }, { signal: current.abort.signal, onProgress: progress => panelSend('mix-progress', progress) })
+        clips: [{ source, start: 0, seconds: options.seconds, volume: soundtrack ? 0 : 100 }],
+        ...(soundtrack && { soundtrack: { source: soundtrack, start: 0, offset: 0, volume: 100 } }),
+        quality: uhd ? 'uhd' : source.type === QUICKTIME ? 'source' : undefined,
+        fileLimit: current.publicRoom ? PUBLIC_ROOM_FILE_LIMIT : undefined
+      }, { signal: current.abort.signal, onProgress: progress => panelSend(progressEvent, progress) })
     }
     if (current === room && publicMode && (clip || source)?.size > PUBLIC_ROOM_FILE_LIMIT) {
       throw new Error('Le fichier dépasse 100 Mo, la limite du salon public.')
@@ -622,7 +627,7 @@ handler('admin', input => {
   if (!room?.connected || !room.admin) throw new Error('Accès admin requis.')
   return adminRequest(room, input)
 })
-handler('save-settings', async patch => {
+async function saveSettings(patch) {
   settings = normalizeSettings({ ...settings, ...patch })
   muted = settings.muted
   overlaySend('overlay-settings', settings)
@@ -630,6 +635,22 @@ handler('save-settings', async patch => {
   reportState()
   await preferences.save(settings)
   return settings
+}
+handler('save-settings', saveSettings)
+handler('wallpaper-import', async () => {
+  if (importingWallpaper) return
+  importingWallpaper = true
+  try {
+    const { canceled, filePaths } = await dialog.showOpenDialog(panel, {
+      properties: ['openFile'],
+      filters: [{ name: 'Vidéos et GIF', extensions: [...mediaFilters(['video'], '')[0].extensions, 'gif'] }]
+    })
+    if (canceled) return
+    const source = await localSource(filePaths[0], ['video', 'image'])
+    if (source.kind !== 'video' && source.type !== 'image/gif') throw new Error('Choisis une vidéo ou un GIF.')
+    await wallpapers.importVideo(source, updateShutdown.signal)
+    return saveSettings({ theme: 'anime', wallpaper: 'custom' })
+  } finally { importingWallpaper = false }
 })
 handler('quick-list', quickMedia.list)
 handler('quick-folders', quickMedia.listFolders)
@@ -802,6 +823,16 @@ async function start() {
   device = await localToken(path.join(app.getPath('userData'), 'room-device.key'))
   ownerKey = await localToken(path.join(app.getPath('userData'), 'private-owner.key'))
   settings = await preferences.load()
+  await wallpapers.load()
+  protocol.handle(WALLPAPER_SCHEME, request => {
+    const url = new URL(request.url)
+    const file = url.host === 'media' && wallpapers.fileFor(url.pathname.slice(1))
+    if (!file || !['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 404 })
+    const range = request.headers.get('range')
+    return net.fetch(pathToFileURL(file).href, {
+      method: request.method, headers: range ? { Range: range } : undefined, signal: request.signal
+    })
+  })
   muted = settings.muted
   for (const { id, shortcut } of await quickMedia.list()) {
     if (shortcut && /^(?:CTRL|ALT)\+SHIFT\+[A-Z0-9]$/.test(shortcut) && registerQuickShortcut(id, shortcut)) {
@@ -824,6 +855,8 @@ async function start() {
     }
   })
   overlay.setAlwaysOnTop(true, 'screen-saver')
+  overlay.on('show', () => panelSend('wallpaper-covered', true))
+  overlay.on('hide', () => panelSend('wallpaper-covered', false))
   installMediaHeaders(overlay.webContents.session)
   overlay.setIgnoreMouseEvents(true)
   overlayBounds()
@@ -838,6 +871,10 @@ async function start() {
     event.preventDefault()
     panel.hide()
   })
+  for (const event of ['hide', 'minimize']) panel.on(event, () => panelSend('wallpaper-visible', false))
+  for (const event of ['show', 'restore']) {
+    panel.on(event, () => panelSend('wallpaper-visible', panel.isVisible() && !panel.isMinimized()))
+  }
   await Promise.all([panel.loadFile(fileAt('index.html')), overlay.loadFile(fileAt('overlay.html'))])
   overlaySend('overlay-settings', settings)
   overlaySend('mute-media', muted)

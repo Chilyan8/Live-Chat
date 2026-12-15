@@ -1,0 +1,173 @@
+:root[data-theme="glass"] {
+  --background: #15151c;
+  --card: #262431;
+  --surface: #181721;
+  --line: #72658286;
+  --text: #f5f0fa;
+  --muted: #d3cadc;
+  --accent: #d8b3fb;
+  --accent-ink: #241735;
+  --hover: #3b304a;
+  --glass-surface: linear-gradient(147deg, #393542d9, #201e2adf 40%, #181720ed 82%, #252230eb);
+  font-family: "Segoe UI Variable", "Segoe UI", sans-serif;
+}
+
+:root[data-theme="anime"] {
+  --background: #191822;
+  --card: #34313c;
+  --surface: #201e28;
+  --line: #e8defc4d;
+  --text: #faf6ff;
+  --muted: #e0d7e5;
+  --accent: #e4caff;
+  --accent-ink: #271a3a;
+  --hover: #50425e;
+  --glass-surface: linear-gradient(142deg, #4a4555bd, #2c2937c7 48%, #24212de0);
+  font-family: "Segoe UI Variable", "Segoe UI", sans-serif;
+}
+
+[data-theme="glass"] body {
+  min-height: 100vh;
+  background:
+    linear-gradient(115deg, #0b0b16a6, #17141e55 70%, #110d1791),
+    url("visuals/verre-fume.webp") center / cover,
+    var(--background);
+  background-attachment: fixed;
+}
+
+[data-theme="anime"] body { min-height: 100vh; isolation: isolate; background: var(--background); }
+
+#animated-wallpaper, [data-theme="anime"] body::before {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+#animated-wallpaper { z-index: -2; object-fit: cover; }
+[data-theme="anime"] body::before {
+  content: "";
+  z-index: -1;
+  background: linear-gradient(115deg, #0d0a19a1, #19152351 65%, #18112091);
+}
+
+[data-theme="glass"] h1 em { color: #ead9f7; }
+
+:is([data-theme="glass"], [data-theme="anime"]) :is(.card, #pages, #roster-content) {
+  background: var(--glass-surface);
+  border-color: #daccef45;
+  box-shadow: inset 0 1px #fff3ff22, inset 0 -1px #0e0a17bb, 0 15px 40px #0d081766;
+  backdrop-filter: blur(18px) saturate(.8);
+}
+
+:is([data-theme="glass"], [data-theme="anime"]) #pages button[aria-pressed="true"] {
+  background: radial-gradient(ellipse at 2% 55%, #a362e274, #9770bd38 63%, #ac85ce19);
+  border-color: #d4a0f595;
+  box-shadow: inset 1px 0 #e7bdffb3, 0 0 17px #b175fa39;
+}
+
+:is([data-theme="glass"], [data-theme="anime"]) #send {
+  background: linear-gradient(105deg, #dfc0fa, #be93ee 65%, #d2a7f8);
+  border-color: #f0d7ffb0;
+  box-shadow: inset 0 1px #ffffff76, 0 5px 22px #a35ee54d;
+}
+
+:is([data-theme="glass"], [data-theme="anime"]) #virtual-screen {
+  background: radial-gradient(ellipse at 78% 85%, #3b2c4c, #191720 73%);
+  box-shadow: inset 0 1px #f4e3fb19;
+}
+
+:is([data-theme="glass"], [data-theme="anime"]) #virtual-clip {
+  background: #613e7d79;
+  box-shadow: 0 0 12px #b27bdf45;
+}
+
+#wallpaper-settings { margin-top: 15px; padding-top: 14px; border-top: 1px solid var(--line); }
+#wallpaper-import { margin-top: 9px; }
+#wallpaper-status:not(:empty) { margin-top: 7px; color: var(--muted); font-size: .82rem; }
+
+#pages {
+  width: fit-content;
+  max-width: 100%;
+  gap: 5px;
+  padding: 5px;
+}
+
+#page-links { gap: 5px; min-width: 0; }
+#pages .nav-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#pages :is(#nav-toggle, .nav-page) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 7px 9px;
+}
+
+#pages #nav-toggle { color: var(--muted); border-inline-end-color: var(--line); }
+#nav-toggle .nav-icon { transition: transform 280ms ease; }
+#nav-toggle[aria-expanded="true"] .nav-icon { transform: scaleX(-1); }
+
+.nav-label {
+  display: grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  margin-inline-start: 0;
+  transition: grid-template-columns 320ms cubic-bezier(.22, 1, .36, 1),
+    margin-inline-start 320ms cubic-bezier(.22, 1, .36, 1), opacity 180ms ease;
+}
+
+.nav-label > span { min-width: 0; overflow: hidden; white-space: nowrap; }
+#pages[data-expanded="true"] .nav-label { grid-template-columns: 1fr; margin-inline-start: 8px; opacity: 1; }
+#pages .nav-page { transition: color 180ms ease, background 180ms ease, box-shadow 220ms ease; }
+
+#chat-panel:not([hidden]) > .card,
+:is(#rooms-panel, #settings-panel, #admin-panel):not([hidden]) {
+  animation: panel-arrival 320ms cubic-bezier(.22, 1, .36, 1) backwards;
+}
+
+#chat-panel:not([hidden]) > :last-child { animation-delay: 50ms; }
+#quick-list li:nth-child(-n+7) { animation: panel-arrival 260ms cubic-bezier(.22, 1, .36, 1) var(--clip-delay) backwards; }
+#virtual-media:not([hidden]) { animation: preview-arrival 260ms cubic-bezier(.22, 1, .36, 1) backwards; }
+
+.clip-transfer {
+  position: fixed;
+  z-index: 20;
+  padding: 7px 11px;
+  overflow: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  box-shadow: 0 8px 26px #100719ab, 0 0 14px color-mix(in srgb, var(--accent) 42%, transparent);
+  font-size: .85rem;
+}
+
+@keyframes panel-arrival {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes preview-arrival {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #pages :is(.nav-label, .nav-page, .nav-icon) { transition: none; }
+  #chat-panel:not([hidden]) > .card, :is(#rooms-panel, #settings-panel, #admin-panel):not([hidden]),
+  #quick-list li:nth-child(-n+7), #virtual-media:not([hidden]) { animation: none; }
+}

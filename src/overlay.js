@@ -31,6 +31,7 @@ function stop(show) {
   if (!pending.delete(show.event.id)) return
   clearTimeout(show.start)
   clearTimeout(show.stop)
+  clearTimeout(show.load)
   if (show.media) {
     show.media.removeAttribute('src')
     if (show.media instanceof HTMLMediaElement) {
@@ -46,15 +47,20 @@ function stop(show) {
 
 function begin(show) {
   const { event, media, card } = show
-  if (!pending.has(event.id)) return
+  if (!pending.has(event.id) || active === show) return
+  if (active?.event.startAt > event.startAt) return stop(show)
   if (show.waitForImage) {
     if (!media.complete || !media.naturalWidth) return
+    clearTimeout(show.stop)
+    show.stop = setTimeout(() => stop(show), event.endsAt - event.startAt)
+  } else if (show.waitForVideo && !show.resumeVideo) {
+    if (media.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return
     clearTimeout(show.stop)
     show.stop = setTimeout(() => stop(show), event.endsAt - event.startAt)
   } else if (Date.now() >= event.endsAt) return stop(show)
   // A slow download must never replace a newer message.
   for (const previous of pending.values()) {
-    if (previous.waitForImage && previous.event.startAt < event.startAt) stop(previous)
+    if ((previous.waitForImage || previous.waitForVideo) && previous.event.startAt < event.startAt) stop(previous)
   }
   if (active) stop(active)
   active = show
@@ -73,8 +79,10 @@ function begin(show) {
         else media.currentTime = Math.min(elapsed, media.duration)
       }
     }
-    if (media.readyState) seek()
-    else media.addEventListener('loadedmetadata', seek, { once: true })
+    if (!show.waitForVideo || show.resumeVideo) {
+      if (media.readyState) seek()
+      else media.addEventListener('loadedmetadata', seek, { once: true })
+    }
     if (pending.has(event.id)) media.play().catch(() => { if (pending.has(event.id)) window.shows.error() })
   }
 }
@@ -148,7 +156,10 @@ function senderBadge(event) {
 
 function schedule(event) {
   const waitForImage = event.publicRoom && event.kind === 'image'
-  const deadline = waitForImage ? Math.max(event.endsAt, event.startAt + 20000) : event.endsAt
+  const waitForVideo = event.kind === 'video'
+  const resumeVideo = waitForVideo && event.catchUp && Date.now() > event.startAt + 250
+  const deadline = waitForImage ? Math.max(event.endsAt, event.startAt + 20000)
+    : waitForVideo && !resumeVideo ? event.startAt + 12000 : event.endsAt
   if (deadline <= Date.now() || event.endsAt - Date.now() > 0x7fffffff ||
       event.endsAt <= event.startAt || pending.has(event.id) || pending.size >= 5) return
   const card = document.createElement('article')
@@ -172,7 +183,7 @@ function schedule(event) {
   } else if (event.kind !== 'text') {
     media = document.createElement(event.kind === 'image' ? 'img' : event.kind)
     if (media instanceof HTMLMediaElement) {
-      media.preload = event.fileSize > 64 * 1024 * 1024 ? 'metadata' : 'auto'
+      media.preload = 'auto'
       media.volume = event.volume / 100
       media.muted = muted
     } else {
@@ -193,8 +204,13 @@ function schedule(event) {
         media.addEventListener('ended', () => { if (active?.media === media) stop(active) })
       } else media.addEventListener('load', fit)
     }
-    media.addEventListener('error', () => { if (pending.has(event.id)) window.shows.error() })
-    media.src = event.url
+    media.addEventListener('error', () => {
+      if (pending.has(event.id)) {
+        window.shows.error()
+        if (waitForVideo) stop(pending.get(event.id))
+      }
+    })
+    if (!waitForVideo) media.src = event.url
     content.append(media)
   }
   if (event.text) {
@@ -206,7 +222,7 @@ function schedule(event) {
     }
     content.append(caption)
   }
-  const show = { event, card, content, media, waitForImage }
+  const show = { event, card, content, media, waitForImage, waitForVideo, resumeVideo }
   pending.set(event.id, show)
   if (waitForImage) {
     media.addEventListener('load', () => {
@@ -216,6 +232,12 @@ function schedule(event) {
       }
     }, { once: true })
     media.addEventListener('error', () => stop(show), { once: true })
+  }
+  if (waitForVideo) {
+    media.addEventListener('canplay', () => {
+      if (Date.now() >= event.startAt) begin(show)
+    }, { once: true })
+    show.load = setTimeout(() => { media.src = event.url }, Math.max(0, event.startAt - Date.now() - 5000))
   }
   if (event.kind === 'tiktok') stage.append(card)
   show.start = setTimeout(() => begin(show), Math.max(0, event.startAt - Date.now()))

@@ -50,7 +50,7 @@ function currentProject() {
     clips: clips.map(({ id, start, end, group, transition }) => ({ id, start, end, group, transition })),
     sounds: sounds.map(({ id, start, end, offset, volume, fadeIn, fadeOut, group }) =>
       ({ id, start, end, offset, volume, fadeIn, fadeOut, group })),
-    aspect: $('aspect').value, captionFields, position
+    aspect: $('aspect').value, uhd: $('export-uhd').checked, captionFields, position
   }
 }
 
@@ -87,6 +87,7 @@ function restoreProject(project) {
     clips.splice(0, clips.length, ...project.clips.map(clip => ({ ...assets.get(clip.id), ...clip })))
     sounds.splice(0, sounds.length, ...project.sounds.map(sound => makeSound({ ...assets.get(sound.id), group: sound.group }, sound)))
     $('aspect').value = project.aspect
+    $('export-uhd').checked = project.uhd === true
     for (const id of captionIds) {
       const field = $(id)
       const value = project.captionFields[id]
@@ -486,7 +487,7 @@ function draw() {
   $('left').disabled ||= selected < 1
   $('right').disabled ||= selected >= clips.length - 1
   $('duplicate').disabled ||= clips.length >= maximumClips
-  $('caption-fields').disabled = $('aspect').disabled = locked
+  $('caption-fields').disabled = $('aspect').disabled = $('export-uhd').disabled = locked
   $('open-project').disabled = $('save-project').disabled = locked
   $('export').disabled = locked || !total
   $('attach').disabled = locked || !total
@@ -807,6 +808,7 @@ $('play').onclick = () => {
   frameRequest = requestAnimationFrame(tick)
 }
 $('aspect').onchange = draw
+$('export-uhd').onchange = remember
 $('caption-fields').onfocusin = () => {
   editingCaption = true
   if (!startedAt) preview()
@@ -977,7 +979,7 @@ function render(mode) {
       clips: clips.map(({ id, start, end, transition }) => ({ id, start, end, transition })),
       sounds: sounds.filter(sound => sound.offset < total)
         .map(({ id, start, end, offset, volume, fadeIn, fadeOut }) => ({ id, start, end, offset, volume, fadeIn, fadeOut })),
-      caption: caption.export($('aspect').value, total), aspect: $('aspect').value
+      caption: caption.export($('aspect').value, total), aspect: $('aspect').value, uhd: $('export-uhd').checked
     }, mode)
     if (result.error) throw new Error(result.error)
     message(result.value ? (mode === 'attach' ? 'Montage chargé dans le formulaire d’envoi.' : 'MP4 exporté.') : '')

@@ -4,6 +4,8 @@ const path = require('node:path')
 const { QUICKTIME } = require('./local-formats')
 
 const ASPECTS = { wide: [1280, 720], tall: [720, 1280], square: [720, 720] }
+const UHD_ASPECTS = { wide: [3840, 2160], tall: [2160, 3840], square: [2160, 2160] }
+const SMOOTH_FRAMES = 'framerate=fps=60:scene=8.2'
 const MAX_PROJECT_SECONDS = 180
 const MAX_CLIPS = 12
 const DEMUXERS = {
@@ -91,6 +93,16 @@ function makeMoviePreview(source, output, signal) {
   ], { signal })
 }
 
+function makeWallpaper(source, output, signal) {
+  return ffmpeg([
+    '-y', '-loglevel', 'error', ...inputArgs(source), '-map', '0:v:0', '-an',
+    '-filter_threads', '2',
+    '-vf', SMOOTH_FRAMES + ',scale=3840:2160:force_original_aspect_ratio=increase:flags=lanczos,crop=3840:2160,setsar=1,format=yuv420p',
+    '-c:v', 'libx264', '-threads', '4', '-preset', 'fast', '-crf', '21', '-maxrate', '12000k', '-bufsize', '18000k',
+    '-movflags', '+faststart', output
+  ], { signal })
+}
+
 function makeAudioPreview(source, output, signal) {
   return ffmpeg([
     '-y', '-loglevel', 'error', ...inputArgs(source), '-map', '0:a:0',
@@ -125,34 +137,40 @@ async function readWaveform(source, signal) {
   return peaks
 }
 
-function scaleFilter(ratio) {
-  return `scale='max(2,trunc(iw*${ratio}/2)*2)':'max(2,trunc(ih*${ratio}/2)*2)'`
+function scaleFilter(ratio, flags = 'bicubic') {
+  return `scale='max(2,trunc(iw*${ratio}/2)*2)':'max(2,trunc(ih*${ratio}/2)*2)':flags=${flags}`
 }
 
 async function mediaThumbnail(source, signal) {
   const chunks = []
   await ffmpeg([
     '-loglevel', 'error', ...inputArgs(source),
-    '-map', '0:v:0', '-frames:v', '1', '-vf', scaleFilter('min(1,min(320/iw,240/ih))'),
-    '-c:v', 'mjpeg', '-threads', '1', '-f', 'image2pipe', 'pipe:1'
+    '-map', '0:v:0', '-frames:v', '1', '-vf', scaleFilter('min(1,min(960/iw,720/ih))', 'lanczos'),
+    '-c:v', 'mjpeg', '-q:v', '3', '-threads', '1', '-f', 'image2pipe', 'pipe:1'
   ], { signal, onData: chunk => chunks.push(chunk) })
   return 'data:image/jpeg;base64,' + Buffer.concat(chunks).toString('base64')
 }
 
 async function renderProject(project, output, { cwd, signal, onProgress }) {
-  const { clips, caption, aspect } = project
+  const { clips, caption, aspect, quality, fileLimit } = project
   const soundtracks = project.soundtracks || (project.soundtrack ? [project.soundtrack] : [])
   const total = clips.reduce((seconds, clip) => seconds + clip.seconds, 0)
   const inputs = []
   const graph = []
-  const [width, height] = ASPECTS[aspect] || [1280, 1280]
-  const ratio = ASPECTS[aspect] ? `min(${width}/iw,${height}/ih)` : 'min(1,1280/max(iw,ih))'
-  const scale = scaleFilter(ratio)
+  const highQuality = quality === 'uhd' || quality === 'source'
+  const [width, height] = (quality === 'uhd' ? UHD_ASPECTS : ASPECTS)[aspect] || [1280, 1280]
+  const uhdFit = 'min(3840/max(iw,ih),2160/min(iw,ih))'
+  let ratio = 'min(1,1280/max(iw,ih))'
+  if (ASPECTS[aspect]) ratio = `min(${width}/iw,${height}/ih)`
+  else if (quality === 'uhd') ratio = uhdFit
+  else if (quality === 'source') ratio = `min(1,${uhdFit})`
+  const scale = scaleFilter(ratio, highQuality ? 'lanczos' : 'bicubic')
   const fit = ASPECTS[aspect] ? `${scale},pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2` : scale
   for (const [index, clip] of clips.entries()) {
     const { source, seconds } = clip
     inputs.push(...inputArgs(source, { loop: source.type.startsWith('image/'), seek: clip.start }))
-    graph.push(`[${index}:v]${fit},setsar=1,format=yuv420p,fps=30,trim=duration=${seconds},setpts=PTS-STARTPTS[v${index}]`)
+    const format = highQuality ? `${SMOOTH_FRAMES},${fit},setsar=1,format=yuv420p` : `${fit},setsar=1,format=yuv420p,fps=30`
+    graph.push(`[${index}:v]${format},trim=duration=${seconds},setpts=PTS-STARTPTS[v${index}]`)
     const audio = source.hasAudio && clip.volume > 0
       ? `[${index}:a]aformat=sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS,volume=${clip.volume / 100},apad`
       : 'anullsrc=r=48000:cl=stereo'
@@ -195,15 +213,19 @@ async function renderProject(project, output, { cwd, signal, onProgress }) {
     const image = path.join(cwd, 'caption.png')
     await fs.writeFile(image, caption.png)
     inputs.push('-protocol_whitelist', 'file', '-f', 'png_pipe', '-i', image)
-    graph.push(`[visual][${clips.length + soundtracks.length}:v]overlay=repeatlast=1:enable='gte(t,${caption.start})*lt(t,${caption.end})'[captioned]`)
+    const captionInput = `[${clips.length + soundtracks.length}:v]`
+    if (quality === 'uhd') graph.push(`${captionInput}scale=${width}:${height}:flags=lanczos[caption-uhd]`)
+    graph.push(`[visual]${quality === 'uhd' ? '[caption-uhd]' : captionInput}overlay=repeatlast=1:enable='gte(t,${caption.start})*lt(t,${caption.end})'[captioned]`)
   }
+  const maximumRate = highQuality ? 20000 : 3300
+  const rate = fileLimit ? Math.max(100, Math.min(maximumRate, Math.floor(fileLimit * 7 / (total * 1000)) - 128)) : maximumRate
   await ffmpeg([
     '-y', '-loglevel', 'error', '-progress', 'pipe:1', '-filter_complex_threads', '2',
     ...inputs, '-filter_complex', graph.join(';'),
     '-map', caption ? '[captioned]' : '[visual]', '-map', soundtracks.length ? '[audio]' : '[original]',
-    '-t', String(total), '-c:v', 'libx264', '-threads', '4', '-preset', 'veryfast', '-crf', '23',
-    '-maxrate', '3300k', '-bufsize', '5000k', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', output
+    '-t', String(total), '-c:v', 'libx264', '-threads', '4', '-preset', 'veryfast', '-crf', highQuality ? '20' : '23',
+    '-maxrate', rate + 'k', '-bufsize', Math.ceil(rate * 1.5) + 'k', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', output
   ], { cwd, signal, progress: seconds => onProgress(Math.min(99, Math.floor(100 * seconds / total))) })
 }
 
-module.exports = { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, makeMoviePreview, makeAudioPreview, readWaveform, mediaThumbnail, renderProject }
+module.exports = { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, makeMoviePreview, makeWallpaper, makeAudioPreview, readWaveform, mediaThumbnail, renderProject }
