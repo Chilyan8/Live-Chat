@@ -54,7 +54,7 @@ jobs:
           New-Item -ItemType Directory -Path vendor -Force | Out-Null
           Invoke-WebRequest -Uri $url -OutFile $binary -MaximumRetryCount 3
           if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash -ne $sha256) {
-            throw 'L’empreinte de Cloudflared ne correspond pas à la version attendue.'
+            throw "L'empreinte de Cloudflared ne correspond pas à la version attendue."
           }
 
       - name: Fabriquer les deux ZIP Windows
@@ -66,7 +66,7 @@ jobs:
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $installer = tar.exe -tf "dist/v$version/Live-Chat-Installation-Windows-x64.zip"
           if ($LASTEXITCODE -ne 0 -or $installer -cnotcontains 'Installer-Live-Chat.exe') {
-            throw 'Le ZIP d’installation doit contenir Installer-Live-Chat.exe.'
+            throw "Le ZIP d'installation doit contenir Installer-Live-Chat.exe."
           }
           $update = tar.exe -tf "dist/v$version/Live-Chat-Windows-x64.zip"
           if ($LASTEXITCODE -ne 0 -or $update -cnotcontains 'Live-Chat-win32-x64/Live-Chat.exe') {
