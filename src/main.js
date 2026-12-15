@@ -42,7 +42,6 @@ let sending = false
 let selectedAudio
 let device
 let ownerKey
-let publicOwnerKey
 let settings = normalizeSettings()
 let thumbnailTask
 const shortcuts = new Map()
@@ -98,7 +97,7 @@ function adminLocation(connection) {
   if (connection.owner) {
     return {
       room: { ...connection, origin: connection.publicRoom ? 'http://127.0.0.1:37121' : connection.origin },
-      headers: { 'X-Live-Chat-Owner': connection.publicRoom ? publicOwnerKey : ownerKey }
+      headers: { 'X-Live-Chat-Owner': connection.publicRoom ? connection.publicOwnerKey : ownerKey }
     }
   }
   return { room: connection, headers: {} }
@@ -171,7 +170,12 @@ function connect(origin, key, isPublic = false) {
 
   async function open() {
     if (room !== connection) return
-    if ((isPublic && publicOwnerKey) || (!isPublic && relay?.origin === origin)) {
+    if (isPublic && process.env.LOCALAPPDATA && usesDefaultProfile()) {
+      connection.publicOwnerKey = await fs.readFile(path.join(process.env.LOCALAPPDATA, 'Live-Chat', 'room-owner.key'), 'utf8')
+        .then(value => value.trim()).catch(() => undefined)
+      if (room !== connection) return
+    }
+    if (connection.publicOwnerKey || (!isPublic && relay?.origin === origin)) {
       connection.owner = true
       connection.owner = !!await adminRequest(connection).catch(() => null)
       if (room !== connection) return
@@ -415,7 +419,7 @@ function handler(name, callback) {
     if (!panel || event.sender !== panel.webContents || event.senderFrame !== panel.webContents.mainFrame) {
       return { error: 'Action refusée.' }
     }
-    if (updateState && !['state', 'profile-read', 'quick-list', 'update-retry', 'update-quit'].includes(name)) {
+    if (updateState && !['state', 'profile-read', 'quick-list', 'quick-folders', 'update-retry', 'update-quit'].includes(name)) {
       return { error: 'La mise à jour est en cours.' }
     }
     try { return { value: await callback(...args) } } catch (error) {
@@ -610,12 +614,14 @@ handler('save-settings', async patch => {
   return settings
 })
 handler('quick-list', quickMedia.list)
-handler('quick-import', async () => {
+handler('quick-folders', quickMedia.listFolders)
+handler('quick-create-folder', quickMedia.createFolder)
+handler('quick-import', async folder => {
   const { canceled, filePaths } = await dialog.showOpenDialog(panel, {
     properties: ['openFile', 'multiSelections'],
     filters: mediaFilters(['video', 'audio'], 'Vidéos et sons')
   })
-  return canceled ? undefined : quickMedia.importFiles(filePaths)
+  return canceled ? undefined : quickMedia.importFiles(filePaths, folder)
 })
 handler('quick-remove', async id => {
   if (sending) throw new Error('Un envoi est déjà en cours.')
@@ -721,7 +727,7 @@ function setUpdate(value) {
 }
 
 function restartInto(exe) {
-  const args = ['--user-data-dir=' + app.getPath('userData')]
+  const args = usesDefaultProfile() ? [] : ['--user-data-dir=' + app.getPath('userData')]
   app.relaunch({ execPath: exe, args })
   app.quit()
 }
@@ -777,10 +783,6 @@ async function enforceUpdate() {
 async function start() {
   device = await localToken(path.join(app.getPath('userData'), 'room-device.key'))
   ownerKey = await localToken(path.join(app.getPath('userData'), 'private-owner.key'))
-  if (process.env.LOCALAPPDATA && !app.commandLine.hasSwitch('user-data-dir')) {
-    publicOwnerKey = await fs.readFile(path.join(process.env.LOCALAPPDATA, 'Live-Chat', 'room-owner.key'), 'utf8')
-      .then(value => value.trim()).catch(() => undefined)
-  }
   settings = await preferences.load()
   muted = settings.muted
   for (const { id, shortcut } of await quickMedia.list()) {
@@ -835,9 +837,18 @@ function showPanel() {
   panel.focus()
 }
 
+const defaultProfilePath = path.join(app.getPath('appData'), 'potes-ecran')
+
+function usesDefaultProfile() {
+  const profilePath = path.resolve(app.getPath('userData'))
+  return process.platform === 'win32'
+    ? profilePath.toLowerCase() === defaultProfilePath.toLowerCase()
+    : profilePath === defaultProfilePath
+}
+
 // Keep the existing profile and invitation when upgrading from the previous name.
 if (!app.commandLine.hasSwitch('user-data-dir')) {
-  app.setPath('userData', path.join(app.getPath('appData'), 'potes-ecran'))
+  app.setPath('userData', defaultProfilePath)
 }
 
 if (!app.requestSingleInstanceLock()) app.quit()

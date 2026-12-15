@@ -13,6 +13,9 @@ let quickEditing = false
 let rosterPinned = false
 let page = 'chat'
 let quickItems = []
+let quickFolders = []
+let quickKind = ''
+let quickFolder = ''
 let editingClip
 let freePlacement
 const anchors = { t: 0, m: 50, b: 100, l: 0, c: 50, r: 100 }
@@ -22,6 +25,7 @@ const fileHint = () => 'Image, GIF, vidéo ou son · ' + (state.publicMode ? '10
 function showUpdate(update) {
   $('chat-panel').hidden = !!update || page !== 'chat'
   $('settings-panel').hidden = !!update || page !== 'settings'
+  $('quick-panel').hidden = !!update || page !== 'quick'
   $('admin-panel').hidden = !!update || page !== 'admin'
   $('pages').hidden = !!update
   $('connection-tools').hidden = !!update
@@ -49,7 +53,7 @@ function refresh(next = state) {
   if (page === 'admin' && !state.admin) page = 'chat'
   showUpdate(state.update)
   $('open-admin').hidden = !state.admin
-  for (const id of ['chat', 'settings', 'admin']) $('open-' + id).setAttribute('aria-pressed', id === page)
+  for (const id of ['chat', 'settings', 'quick', 'admin']) $('open-' + id).setAttribute('aria-pressed', id === page)
   const preferences = state.settings || {}
   document.documentElement.dataset.theme = preferences.theme || 'dark'
   $('theme').value = preferences.theme || 'dark'
@@ -95,6 +99,7 @@ function refresh(next = state) {
     button.disabled = sending || quickEditing
   }
   $('quick-import').disabled = sending || quickEditing
+  $('quick-folder-form').querySelector('[type="submit"]').disabled = quickEditing
 }
 
 async function call(action, ...args) {
@@ -146,18 +151,40 @@ $('roster').onkeydown = event => {
   }
 }
 
-function showQuickItems(items = quickItems) {
-  quickItems = items
-  const folder = $('quick-folder')
-  const previous = folder.value
-  folder.replaceChildren(new Option('Tous les dossiers', ''))
-  for (const name of [...new Set(items.map(item => item.folder).filter(Boolean))].sort()) folder.add(new Option(name, name))
-  if ([...folder.options].some(option => option.value === previous)) folder.value = previous
+function showQuickFolders() {
+  const folders = [...new Set([...quickFolders, ...quickItems.map(item => item.folder).filter(Boolean)])]
+    .sort((a, b) => a.localeCompare(b, 'fr'))
+  if (quickFolder && !folders.includes(quickFolder)) quickFolder = ''
+  $('quick-folders').replaceChildren(...['', ...folders].map(folder => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'quiet'
+    button.dataset.folder = folder
+    button.textContent = folder || 'Tous les dossiers'
+    button.onclick = () => {
+      quickFolder = folder
+      showQuickItems()
+    }
+    return button
+  }))
+  $('clip-folder-options').replaceChildren(...folders.map(folder => new Option(folder, folder)))
+}
+
+function showQuickItems(items) {
+  if (items) {
+    quickItems = items
+    showQuickFolders()
+  }
+  for (const button of $('quick-folders').children) button.setAttribute('aria-pressed', button.dataset.folder === quickFolder)
+  for (const button of $('quick-types').children) button.setAttribute('aria-pressed', button.dataset.kind === quickKind)
   const query = $('quick-search').value.trim().toLocaleLowerCase()
-  const visible = items.filter(item => (!folder.value || item.folder === folder.value) &&
-    (item.label || item.name).toLocaleLowerCase().includes(query))
+  const visible = quickItems.filter(item => (!quickFolder || item.folder === quickFolder) &&
+    (!quickKind || item.kind === quickKind) &&
+    [item.label, item.name].some(value => value?.toLocaleLowerCase().includes(query)))
   $('quick-empty').hidden = visible.length > 0
-  $('quick-empty').textContent = items.length ? 'Aucun clip trouvé.' : 'Importe des vidéos ou des sons pour préparer des envois.'
+  $('quick-empty').textContent = query || quickKind ? 'Aucun clip trouvé.'
+    : quickFolder ? 'Ce dossier est vide. Tu peux y importer des clips.'
+      : 'Importe des vidéos ou des sons pour préparer des envois.'
   $('quick-list').replaceChildren(...visible.map(item => {
     const row = document.createElement('li')
     const select = document.createElement('button')
@@ -167,15 +194,17 @@ function showQuickItems(items = quickItems) {
     select.title = 'Préparer ' + title
     const name = document.createElement('span')
     name.textContent = title
-    const kind = document.createElement('small')
-    kind.textContent = item.shortcut || (item.kind === 'video' ? 'Vidéo' : 'Son')
-    select.append(name, kind)
+    const details = document.createElement('small')
+    const extension = item.name.match(/\.[^.]+$/)?.[0].toLocaleLowerCase()
+    details.textContent = [extension, item.shortcut].filter(Boolean).join(' · ')
+    select.append(name, details)
     select.onclick = async () => {
       if (sending || quickEditing) return
       quickEditing = true
       refresh()
       const result = await call('quick-select', item.id)
       quickEditing = false
+      if (result?.value) page = 'chat'
       refresh()
       if (result?.value) {
         notice('Clip ajouté au formulaire.')
@@ -217,7 +246,37 @@ function showQuickItems(items = quickItems) {
 }
 
 $('quick-search').oninput = () => showQuickItems()
-$('quick-folder').onchange = () => showQuickItems()
+for (const button of $('quick-types').children) button.onclick = () => {
+  quickKind = button.dataset.kind
+  showQuickItems()
+}
+function showFolderForm(open) {
+  $('quick-new-folder').setAttribute('aria-expanded', open)
+  $('quick-folder-form').hidden = !open
+  if (open) $('quick-folder-name').focus()
+  else $('quick-new-folder').focus()
+}
+$('quick-new-folder').onclick = () => showFolderForm($('quick-folder-form').hidden)
+$('quick-cancel-folder').onclick = () => showFolderForm(false)
+$('quick-folder-form').onsubmit = async event => {
+  event.preventDefault()
+  if (quickEditing) return
+  quickEditing = true
+  refresh()
+  const result = await call('quick-create-folder', $('quick-folder-name').value)
+  quickEditing = false
+  if (result?.value) {
+    quickFolders = result.value.folders
+    quickFolder = result.value.name
+    quickKind = ''
+    $('quick-search').value = ''
+    $('quick-folder-form').reset()
+    showFolderForm(false)
+    showQuickFolders()
+    showQuickItems()
+    notice('Dossier créé.')
+  } else refresh()
+}
 $('clip-cancel').onclick = () => $('clip-dialog').close()
 $('clip-edit').onsubmit = async event => {
   event.preventDefault()
@@ -241,7 +300,7 @@ $('clip-edit').onsubmit = async event => {
   }
 }
 
-for (const id of ['chat', 'settings', 'admin']) $('open-' + id).onclick = async () => {
+for (const id of ['chat', 'settings', 'quick', 'admin']) $('open-' + id).onclick = async () => {
   page = id
   refresh()
   if (id === 'admin') await loadAdmin()
@@ -311,10 +370,14 @@ $('quick-import').onclick = async () => {
   quickEditing = true
   refresh()
   notice('Importation des clips…')
-  const result = await call('quick-import')
+  const result = await call('quick-import', quickFolder)
   quickEditing = false
   if (result?.value) {
     const { items, added, skipped } = result.value
+    if (added) {
+      quickKind = ''
+      $('quick-search').value = ''
+    }
     showQuickItems(items)
     notice(added + ' importé(s)' + (skipped ? ' · ' + skipped + ' fichier(s) ignoré(s)' : ''), !added)
   } else {
@@ -576,7 +639,8 @@ window.desktop.on('upload-progress', progress => {
 void call('state').then(async result => {
   if (!result?.value) return
   refresh(result.value)
-  const clips = await call('quick-list')
-  if (clips?.value) showQuickItems(clips.value)
+  const [clips, folders] = await Promise.all([call('quick-list'), call('quick-folders')])
+  quickFolders = folders?.value || []
+  showQuickItems(clips?.value || [])
 })
 drawPlacement()

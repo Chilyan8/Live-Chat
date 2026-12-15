@@ -40,6 +40,7 @@
     <nav id="pages" class="row" aria-label="Sections de Live-Chat">
       <button id="open-chat" type="button" class="quiet" aria-pressed="true">Live-Chat</button>
       <button id="open-settings" type="button" class="quiet" aria-pressed="false">Paramètres</button>
+      <button id="open-quick" type="button" class="quiet" aria-pressed="false">Clips rapides</button>
       <button id="open-admin" type="button" class="quiet" aria-pressed="false" hidden>Administration</button>
     </nav>
     <div id="chat-panel" class="columns">
@@ -170,20 +171,31 @@
           <button id="send" class="primary" type="submit" disabled>Envoyer au salon <span aria-hidden="true">↗</span></button>
           <button id="stop-show" type="button" class="quiet" hidden>Arrêter mon Live-Chat</button>
         </form>
-        <section class="quick-media" aria-labelledby="quick-title">
-          <div class="compose-heading">
-            <h2 id="quick-title">Clips rapides</h2>
-            <button type="button" class="quiet" id="quick-import">Importer</button>
-          </div>
-          <div class="quick-filters">
-            <input id="quick-search" type="search" aria-label="Rechercher un clip" placeholder="Rechercher un clip">
-            <select id="quick-folder" aria-label="Dossier des clips"><option value="">Tous les dossiers</option></select>
-          </div>
-          <p id="quick-empty">Importe des vidéos ou des sons pour les ajouter au formulaire en un clic.</p>
-          <ul id="quick-list"></ul>
-        </section>
       </section>
     </div>
+    <section id="quick-panel" class="card page-panel" aria-labelledby="quick-title" hidden>
+      <div class="compose-heading">
+        <h2 id="quick-title">Clips rapides</h2>
+        <button type="button" class="quiet" id="quick-import">Importer</button>
+      </div>
+      <div id="quick-types" class="row quick-tabs" role="group" aria-label="Type de média">
+        <button type="button" class="quiet" data-kind="" aria-pressed="true">Tous</button>
+        <button type="button" class="quiet" data-kind="audio" aria-pressed="false">Sons</button>
+        <button type="button" class="quiet" data-kind="video" aria-pressed="false">Vidéos</button>
+      </div>
+      <div class="quick-folder-tools">
+        <div id="quick-folders" class="row quick-tabs" role="group" aria-label="Dossiers"></div>
+        <button type="button" class="quiet" id="quick-new-folder" aria-controls="quick-folder-form" aria-expanded="false">Nouveau dossier</button>
+      </div>
+      <form id="quick-folder-form" class="row" hidden>
+        <input id="quick-folder-name" maxlength="50" aria-label="Nom du dossier" placeholder="Nom du dossier" required>
+        <button type="submit" class="quiet">Créer</button>
+        <button type="button" class="quiet" id="quick-cancel-folder">Annuler</button>
+      </form>
+      <input id="quick-search" type="search" aria-label="Rechercher un clip" placeholder="Rechercher un clip">
+      <p id="quick-empty">Importe des vidéos ou des sons pour les ajouter au formulaire en un clic.</p>
+      <ul id="quick-list"></ul>
+    </section>
     <section id="settings-panel" class="card page-panel" hidden>
       <h2>Paramètres</h2>
       <label for="theme">Thème</label>
@@ -208,7 +220,8 @@
       <form id="clip-edit">
         <h2>Modifier le clip</h2>
         <label for="clip-label">Nom</label><input id="clip-label" maxlength="80">
-        <label for="clip-folder">Dossier</label><input id="clip-folder" maxlength="50">
+        <label for="clip-folder">Dossier</label><input id="clip-folder" maxlength="50" list="clip-folder-options">
+        <datalist id="clip-folder-options"></datalist>
         <label for="clip-shortcut">Raccourci global</label><input id="clip-shortcut" placeholder="Ctrl+Shift+K" maxlength="35">
         <small>Ctrl+Maj ou Alt+Maj, puis une lettre ou un chiffre.</small>
         <div class="row"><button id="clip-cancel" class="quiet" type="button">Annuler</button><button type="submit" class="primary">Enregistrer</button></div>

@@ -5,7 +5,8 @@ const commands = [
   'choose-file', 'remove-file', 'broadcast', 'mute', 'pause', 'discord-connect', 'discord-disconnect',
   'update-retry', 'update-quit', 'open-tiktok', 'profile-read', 'profile-photo', 'profile-save',
   'choose-soundtrack', 'remove-soundtrack', 'open-editor',
-  'quick-list', 'quick-import', 'quick-remove', 'quick-select', 'quick-edit', 'admin', 'save-settings', 'stop-show'
+  'quick-list', 'quick-folders', 'quick-create-folder', 'quick-import', 'quick-remove', 'quick-select', 'quick-edit',
+  'admin', 'save-settings', 'stop-show'
 ]
 const updates = ['room-state', 'notice', 'discord-status', 'upload-progress', 'tiktok-fallback', 'attachment', 'attachment-thumbnail', 'mix-progress', 'movie-progress']
 

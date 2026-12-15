@@ -6,6 +6,7 @@ const { inspectMedia } = require('./video-render')
 const { localMediaType } = require('./local-formats')
 
 const isId = id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id)
+const clean = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : ''
 
 function createQuickMedia(userData) {
   const folder = () => path.join(userData(), 'quick-media')
@@ -40,9 +41,37 @@ function createQuickMedia(userData) {
     try { return await action() } finally { editing = false }
   }
 
-  function importFiles(files) {
+  async function listFolders() {
+    const saved = await fs.readFile(path.join(folder(), 'folders.json'), 'utf8').then(JSON.parse).catch(error => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    return [...new Set([...saved, ...(await list()).map(item => item.folder)].filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b, 'fr'))
+  }
+
+  function createFolder(input) {
+    return edit(async () => {
+      const name = clean(input, 50)
+      if (!name) throw new Error('Choisis un nom de dossier.')
+      const folders = await listFolders()
+      if (folders.some(folder => folder.toLocaleLowerCase('fr') === name.toLocaleLowerCase('fr'))) {
+        throw new Error('Ce dossier existe déjà.')
+      }
+      await fs.mkdir(folder(), { recursive: true })
+      const target = path.join(folder(), 'folders.json')
+      const temporary = target + '.tmp'
+      folders.push(name)
+      await fs.writeFile(temporary, JSON.stringify(folders))
+      await fs.rename(temporary, target)
+      return { name, folders: await listFolders() }
+    })
+  }
+
+  function importFiles(files, destination) {
     return edit(async () => {
       await fs.mkdir(folder(), { recursive: true })
+      const nameOfFolder = clean(destination, 50)
       let added = 0
       let skipped = 0
       for (const file of new Set(files)) {
@@ -60,7 +89,8 @@ function createQuickMedia(userData) {
           }
           const { name, kind, type, size } = source
           await fs.writeFile(path.join(staging, 'info.json'), JSON.stringify({
-            name, kind, type, size, duration: details.duration, hasAudio: details.hasAudio, created: Date.now()
+            name, kind, type, size, duration: details.duration, hasAudio: details.hasAudio, created: Date.now(),
+            folder: nameOfFolder
           }))
           await fs.rename(staging, path.join(folder(), id))
           added++
@@ -92,7 +122,6 @@ function createQuickMedia(userData) {
   function update(id, input) {
     return edit(async () => {
       const { file, id: _id, ...data } = await get(id)
-      const clean = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : ''
       const label = clean(input?.label, 80)
       const folder = clean(input?.folder, 50)
       const shortcut = clean(input?.shortcut, 35)
@@ -104,7 +133,7 @@ function createQuickMedia(userData) {
     })
   }
 
-  return { list, importFiles, remove, withSource, update }
+  return { list, listFolders, createFolder, importFiles, remove, withSource, update }
 }
 
 module.exports = { createQuickMedia }
