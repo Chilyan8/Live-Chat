@@ -15,7 +15,7 @@ const directoryRoute = '/contents/' + DIRECTORY_FILE
 
 function credential() {
   const raw = execFileSync('git', ['credential', 'fill'], {
-    cwd: root, encoding: 'utf8',
+    cwd: root, encoding: 'utf8', windowsHide: true,
     input: 'protocol=https\nhost=github.com\npath=' + REPOSITORY + '.git\n\n',
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' }
   })
@@ -94,8 +94,8 @@ async function healthy(origin) {
 
 async function main() {
   const token = credential()
-  // Keep the installed version as a floor even if GitHub is offline at startup.
-  let minimum = require('../package.json').version
+  // Pinggy media headers require this client version even when GitHub is offline.
+  let minimum = '1.7.2'
   const checkVersion = async () => {
     const release = await checkForUpdate('0.0.0').catch(() => null)
     if (release && compareVersions(release.version, AUTOMATIC_UPDATE_VERSION) >= 0 &&
@@ -104,7 +104,7 @@ async function main() {
       console.log('Version minimale du salon public · ' + minimum)
     }
   }
-  console.log('Version du relais · ' + minimum)
+  console.log('Version du relais · ' + require('../package.json').version)
   await checkVersion()
   const relay = await startRelay({ publicRoom: true, port: 37121, minimumVersion: () => minimum })
   const versionTimer = setInterval(checkVersion, 3 * 60_000)

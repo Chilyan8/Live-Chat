@@ -353,7 +353,9 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
   })
 
   function roster() {
-    for (const socket of sockets.clients) send(socket, { count: sockets.clients.size })
+    const members = [...sockets.clients].filter(client => client.readyState === WebSocket.OPEN)
+      .map(client => client.memberName || null)
+    for (const socket of sockets.clients) send(socket, { count: members.length, members })
   }
 
   function requiresUpdate(version, minimum) {
@@ -379,6 +381,15 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
       client.alive = true
       client.on('pong', () => { client.alive = true })
       client.on('close', roster)
+      client.on('message', raw => {
+        let update
+        try { update = JSON.parse(raw.toString()) } catch { return }
+        if (update?.type !== 'profile') return
+        const name = normalize({ senderName: update.name }).senderName
+        if (name === client.memberName) return
+        client.memberName = name
+        roster()
+      })
       prune(Date.now())
       send(client, { now: Date.now(), pending: outgoing.map(event => eventFor(client, event)) })
       roster()

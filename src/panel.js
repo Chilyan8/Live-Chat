@@ -11,13 +11,15 @@ let linkProbe
 let linkVideo
 let durationMode = 'standard'
 let standardSeconds = '7'
+let quickEditing = false
+let rosterPinned = false
 const tiktokOrigin = 'https://www.tiktok.com'
 
 const fileHint = () => 'Image, GIF, vidéo ou son · ' + (state.publicMode ? '100 Mo max.' : '2 Go max.')
 
 function showUpdate(update) {
   $('chat-panel').hidden = !!update
-  $('connection').hidden = !!update
+  $('connection-tools').hidden = !!update
   $('update-panel').hidden = !update
   if (!update) return
   const checking = update.phase === 'checking'
@@ -70,6 +72,11 @@ function refresh(next = state) {
   $('media-link').disabled = sending || attached
   $('caption-text').readOnly = $('seconds').readOnly = sending
   for (const id of ['remove', 'soundtrack-add', 'soundtrack-remove']) $(id).disabled = sending
+  refreshRoster()
+  for (const button of $('quick-list').querySelectorAll('button')) {
+    button.disabled = sending || quickEditing || (button.classList.contains('quick-send') && !state.connected)
+  }
+  $('quick-import').disabled = sending || quickEditing
 }
 
 async function call(action, ...args) {
@@ -83,6 +90,101 @@ async function call(action, ...args) {
   } catch {
     notice('Action interrompue. Réessaie.', true)
     return null
+  }
+}
+
+function showRoster(open) {
+  $('roster-content').hidden = !open
+  $('roster-toggle').setAttribute('aria-expanded', open)
+}
+
+function refreshRoster() {
+  const names = state.connected && state.members ? state.members : []
+  $('roster-list').replaceChildren(...names.map(name => {
+    const item = document.createElement('li')
+    item.textContent = name || 'Sans pseudo'
+    return item
+  }))
+  $('roster-status').textContent = !state.connected ? 'Hors ligne'
+    : state.members ? (names.length ? '' : 'Salon vide') : 'Liste indisponible sur ce relais.'
+}
+
+$('roster').onpointerenter = event => { if (event.pointerType === 'mouse') showRoster(true) }
+$('roster').onpointerleave = () => { if (!rosterPinned) showRoster(false) }
+$('roster-toggle').onclick = () => {
+  rosterPinned = !rosterPinned
+  showRoster(rosterPinned)
+}
+document.addEventListener('pointerdown', event => {
+  if (!$('roster').contains(event.target)) {
+    rosterPinned = false
+    showRoster(false)
+  }
+})
+$('roster').onkeydown = event => {
+  if (event.key === 'Escape') {
+    rosterPinned = false
+    showRoster(false)
+  }
+}
+
+function showQuickItems(items) {
+  $('quick-empty').hidden = items.length > 0
+  $('quick-list').replaceChildren(...items.map(item => {
+    const row = document.createElement('li')
+    const send = document.createElement('button')
+    send.type = 'button'
+    send.className = 'quiet quick-send'
+    send.title = 'Envoyer ' + item.name
+    const name = document.createElement('span')
+    name.textContent = item.name
+    const kind = document.createElement('small')
+    kind.textContent = item.kind === 'video' ? 'Vidéo ↗' : 'Son ↗'
+    send.append(name, kind)
+    send.onclick = async () => {
+      if (sending || quickEditing) return
+      sending = true
+      refresh()
+      notice('Envoi de ' + item.name + '…')
+      const result = await call('quick-send', item.id, { position, size: $('size').value, volume: $('volume').value })
+      if (result) notice('Clip ajouté à la file du salon.')
+      sending = false
+      refresh()
+    }
+    const remove = document.createElement('button')
+    remove.type = 'button'
+    remove.className = 'quiet'
+    remove.textContent = '×'
+    remove.setAttribute('aria-label', 'Retirer ' + item.name)
+    remove.onclick = async () => {
+      if (quickEditing || sending) return
+      quickEditing = true
+      refresh()
+      const result = await call('quick-remove', item.id)
+      quickEditing = false
+      if (result?.value) showQuickItems(result.value)
+      else refresh()
+    }
+    row.append(send, remove)
+    return row
+  }))
+  refresh()
+}
+
+$('quick-import').onclick = async () => {
+  if (quickEditing || sending) return
+  quickEditing = true
+  refresh()
+  notice('Importation des clips…')
+  const result = await call('quick-import')
+  quickEditing = false
+  if (result?.value) {
+    const { items, added, skipped } = result.value
+    showQuickItems(items)
+    notice(added + ' importé(s)' + (skipped ? ' · ' + skipped + ' fichier(s) ignoré(s)' : ''), !added)
+  } else {
+    if (result) notice('')
+    refresh()
   }
 }
 
@@ -368,4 +470,9 @@ window.desktop.on('discord-status', message => { $('discord-status').textContent
 window.desktop.on('upload-progress', progress => {
   if (sending) notice(progress === 100 ? 'Fichier transféré. Mise en file…' : 'Transfert du fichier… ' + progress + ' %')
 })
-void call('state').then(result => { if (result?.value) refresh(result.value) })
+void call('state').then(async result => {
+  if (!result?.value) return
+  refresh(result.value)
+  const clips = await call('quick-list')
+  if (clips?.value) showQuickItems(clips.value)
+})

@@ -16,7 +16,17 @@
         <h1>Live<em>-Chat</em></h1>
         <p>Envoie un média directement sur l’écran du groupe.</p>
       </div>
-      <output id="connection"><i></i><span>Hors ligne</span></output>
+      <div id="connection-tools">
+        <output id="connection"><i></i><span>Hors ligne</span></output>
+        <div id="roster">
+          <button type="button" class="quiet" id="roster-toggle" aria-label="Personnes connectées" aria-controls="roster-content" aria-expanded="false"><span class="eye" aria-hidden="true"></span></button>
+          <section id="roster-content" aria-label="Personnes connectées" hidden>
+            <h2>Dans le salon</h2>
+            <ul id="roster-list"></ul>
+            <p id="roster-status"></p>
+          </section>
+        </div>
+      </div>
     </header>
     <section id="update-panel" class="card update-panel" aria-live="polite" hidden>
       <h2 id="update-title">Vérification des mises à jour</h2>
@@ -150,6 +160,14 @@
           </div>
           <button id="send" class="primary" type="submit" disabled>Envoyer au salon <span aria-hidden="true">↗</span></button>
         </form>
+        <section class="quick-media" aria-labelledby="quick-title">
+          <div class="compose-heading">
+            <h2 id="quick-title">Clips rapides</h2>
+            <button type="button" class="quiet" id="quick-import">Importer</button>
+          </div>
+          <p id="quick-empty">Importe des vidéos ou des sons pour les envoyer en un clic.</p>
+          <ul id="quick-list"></ul>
+        </section>
       </section>
     </div>
     <p id="notice" role="status" aria-live="polite"></p>

@@ -1,0 +1,95 @@
+const fs = require('node:fs/promises')
+const path = require('node:path')
+const { randomUUID } = require('node:crypto')
+const { localSource } = require('./editor-window')
+const { inspectMedia } = require('./video-render')
+const { localMediaType } = require('./local-formats')
+
+const isId = id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id)
+
+function createQuickMedia(userData) {
+  const folder = () => path.join(userData(), 'quick-media')
+  const active = new Set()
+  let editing = false
+
+  async function get(id) {
+    if (!isId(id)) throw new Error('Clip introuvable.')
+    const directory = path.join(folder(), id)
+    const data = await fs.readFile(path.join(directory, 'info.json'), 'utf8').then(JSON.parse).catch(() => null)
+    const extension = path.extname(data?.name || '').toLowerCase()
+    if (!/^\.[a-z0-9]+$/.test(extension) || localMediaType(extension) !== data?.type) {
+      throw new Error('Clip introuvable.')
+    }
+    return { ...data, id, file: path.join(directory, 'media' + extension) }
+  }
+
+  async function list() {
+    const entries = await fs.readdir(folder(), { withFileTypes: true }).catch(error => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    const items = await Promise.all(entries.filter(entry => entry.isDirectory() && isId(entry.name))
+      .map(entry => get(entry.name).catch(() => null)))
+    return items.filter(Boolean).sort((a, b) => a.created - b.created || a.name.localeCompare(b.name))
+      .map(({ id, name, kind, duration }) => ({ id, name, kind, duration }))
+  }
+
+  async function edit(action) {
+    if (editing) throw new Error('La collection est déjà en cours de modification.')
+    editing = true
+    try { return await action() } finally { editing = false }
+  }
+
+  function importFiles(files) {
+    return edit(async () => {
+      await fs.mkdir(folder(), { recursive: true })
+      let added = 0
+      let skipped = 0
+      for (const file of new Set(files)) {
+        const id = randomUUID()
+        const staging = path.join(folder(), '.' + id)
+        try {
+          const source = await localSource(file, ['video', 'audio'])
+          const extension = path.extname(source.name).toLowerCase()
+          await fs.mkdir(staging)
+          const copy = path.join(staging, 'media' + extension)
+          await fs.copyFile(file, copy)
+          const details = await inspectMedia({ ...source, file: copy }, AbortSignal.timeout(15000))
+          if (source.kind === 'video' ? !details.hasVideo || !details.duration : !details.hasAudio) {
+            throw new Error('Média illisible.')
+          }
+          const { name, kind, type, size } = source
+          await fs.writeFile(path.join(staging, 'info.json'), JSON.stringify({
+            name, kind, type, size, duration: details.duration, hasAudio: details.hasAudio, created: Date.now()
+          }))
+          await fs.rename(staging, path.join(folder(), id))
+          added++
+        } catch {
+          skipped++
+        } finally { await fs.rm(staging, { recursive: true, force: true }).catch(() => {}) }
+      }
+      return { added, skipped, items: await list() }
+    })
+  }
+
+  function remove(id) {
+    return edit(async () => {
+      const source = await get(id)
+      if (active.has(id)) throw new Error('Ce clip est en cours d’envoi.')
+      const retired = path.join(folder(), '.' + id)
+      await fs.rename(path.dirname(source.file), retired)
+      await fs.rm(retired, { recursive: true, force: true })
+      return list()
+    })
+  }
+
+  async function withSource(id, action) {
+    if (editing || active.has(id)) throw new Error('Ce clip est déjà en cours de traitement.')
+    active.add(id)
+    try { return await action(await get(id)) } finally { active.delete(id) }
+  }
+
+  return { list, importFiles, remove, withSource }
+}
+
+module.exports = { createQuickMedia }

@@ -17,6 +17,7 @@ const { createTray } = require('./tray')
 const { createEditor, discardRender, localSource, mediaFilters, renderTemporary } = require('./editor-window')
 const { QUICKTIME, LOCAL_FORMATS } = require('./local-formats')
 const { inspectMedia } = require('./video-render')
+const { createQuickMedia } = require('./quick-media')
 const tunnelDns = new Resolver({ timeout: 1500, tries: 1 })
 
 let panel, overlay, room, relay, tunnel, publicAddress, closeDiscord, selectedFile
@@ -41,6 +42,7 @@ let selectedAudio
 
 const fileAt = name => path.join(__dirname, name)
 const profilePath = () => path.join(app.getPath('userData'), 'profile.json')
+const quickMedia = createQuickMedia(() => app.getPath('userData'))
 const panelSend = (channel, value) => {
   if (panel && !panel.isDestroyed()) panel.webContents.send(channel, value)
 }
@@ -48,11 +50,17 @@ const overlaySend = (channel, value) => {
   if (overlay && !overlay.isDestroyed()) overlay.webContents.send(channel, value)
 }
 const state = () => ({
-  origin: room?.origin || '', connected: !!room?.connected, count: room?.count || 0,
+  origin: room?.origin || '', connected: !!room?.connected, count: room?.count || 0, members: room?.members,
   hosting: !!relay, publicAddress: publicAddress || '', muted, paused, publicMode, publicUnavailable,
   discord: !!closeDiscord, update: updateState
 })
 const reportState = () => panelSend('room-state', state())
+
+function reportProfile(socket = room?.socket) {
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'profile', name: profile?.name }))
+  }
+}
 
 function setAttachment(source) {
   if (sending) throw new Error('Un envoi est déjà en cours.')
@@ -147,6 +155,7 @@ function connect(origin, key, isPublic = false) {
       publicUnavailable = false
       connection.connected = true
       connection.attempts = 0
+      reportProfile(socket)
       reportState()
     })
     let watchdog
@@ -166,6 +175,9 @@ function connect(origin, key, isPublic = false) {
       if (Number.isFinite(message.now)) connection.offset = message.now - Date.now()
       if (Number.isInteger(message.count) && message.count >= 0) {
         connection.count = message.count
+        connection.members = Array.isArray(message.members)
+          ? message.members.slice(0, 24).map(name => normalizeProfile({ name })?.name || null)
+          : undefined
         reportState()
       }
       if (Array.isArray(message.pending)) message.pending.slice(0, 5).forEach(display)
@@ -178,6 +190,7 @@ function connect(origin, key, isPublic = false) {
       if (isPublic) publicUnavailable = true
       connection.connected = false
       connection.count = 0
+      connection.members = undefined
       reportState()
       if (isPublic) {
         connection.retry = setTimeout(discoverPublic, 4500)
@@ -326,7 +339,7 @@ function handler(name, callback) {
     if (!panel || event.sender !== panel.webContents || event.senderFrame !== panel.webContents.mainFrame) {
       return { error: 'Action refusée.' }
     }
-    if (updateState && !['state', 'profile-read', 'update-retry', 'update-quit'].includes(name)) {
+    if (updateState && !['state', 'profile-read', 'quick-list', 'update-retry', 'update-quit'].includes(name)) {
       return { error: 'La mise à jour est en cours.' }
     }
     try { return { value: await callback(...args) } } catch (error) {
@@ -369,6 +382,7 @@ handler('profile-save', async input => {
     await fs.writeFile(temporary, JSON.stringify(next), 'utf8')
     await fs.rename(temporary, profilePath())
     profile = next
+    reportProfile()
     return profile
   } finally {
     savingProfile = false
@@ -442,12 +456,11 @@ handler('remove-soundtrack', () => {
   selectedAudio = null
 })
 handler('open-editor', () => editor.open())
-handler('broadcast', async input => {
+async function broadcast(input, source, soundtrack) {
   if (!room?.connected) throw new Error('Connecte-toi à un salon avant l’envoi.')
   if (sending) throw new Error('Un envoi est déjà en cours.')
   const current = room
   const options = normalize({ ...input, senderName: profile?.name, senderAvatar: profile?.avatar })
-  const source = selectedFile
   let link = typeof input?.link === 'string' ? input.link.trim() : ''
   if (!source && !link && typeof input?.text === 'string' && /^https:\/\/\S+$/i.test(input.text.trim())) {
     link = input.text.trim()
@@ -469,10 +482,10 @@ handler('broadcast', async input => {
       clip = await renderTemporary({
         clips: [{ source, start: 0, seconds: options.seconds, volume: 100 }]
       }, { signal, onProgress: progress => panelSend('movie-progress', progress) })
-    } else if (selectedAudio) {
+    } else if (soundtrack) {
       clip = await renderTemporary({
         clips: [{ source, start: 0, seconds: options.seconds, volume: 0 }],
-        soundtrack: { source: selectedAudio, start: 0, offset: 0, volume: 100 }
+        soundtrack: { source: soundtrack, start: 0, offset: 0, volume: 100 }
       }, { signal: current.abort.signal, onProgress: progress => panelSend('mix-progress', progress) })
     }
     if (current === room && publicMode && (clip || source)?.size > PUBLIC_ROOM_FILE_LIMIT) {
@@ -484,7 +497,24 @@ handler('broadcast', async input => {
     await discardRender(clip)
     sending = false
   }
+}
+handler('broadcast', input => broadcast(input, selectedFile, selectedAudio))
+handler('quick-list', quickMedia.list)
+handler('quick-import', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(panel, {
+    properties: ['openFile', 'multiSelections'],
+    filters: mediaFilters(['video', 'audio'], 'Vidéos et sons')
+  })
+  return canceled ? undefined : quickMedia.importFiles(filePaths)
 })
+handler('quick-remove', id => {
+  if (sending) throw new Error('Un envoi est déjà en cours.')
+  return quickMedia.remove(id)
+})
+handler('quick-send', (id, settings) => quickMedia.withSource(id, source => broadcast({
+  position: settings?.position, size: settings?.size, volume: settings?.volume,
+  seconds: source.kind === 'audio' && source.duration ? Math.ceil(source.duration) : undefined
+}, source)))
 handler('mute', () => {
   muted = !muted
   overlaySend('mute-media', muted)

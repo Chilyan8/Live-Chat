@@ -22,6 +22,23 @@ header p { color: var(--muted); margin-top: 7px; }
 i { width: 7px; height: 7px; border-radius: 50%; display: block; background: #85899d; }
 #connection[data-online="true"] { color: #a4efc4; }
 #connection[data-online="true"] i { background: #77e7ac; }
+#connection-tools { display: flex; align-items: center; gap: 7px; }
+#roster { position: relative; }
+#roster-toggle { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; }
+.eye { display: grid; place-items: center; width: 17px; height: 12px; border: 1.5px solid currentColor; border-radius: 65% 35% 65% 35%; transform: rotate(12deg); }
+.eye::after { content: ''; width: 5px; height: 5px; background: currentColor; border-radius: 50%; }
+#roster-content { position: absolute; z-index: 4; right: 0; top: 100%; width: min(230px, 70vw); padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 26px #0006; }
+#roster-content h2, .quick-media h2 { margin: 0; font-size: .98rem; }
+#roster-list, #quick-list { margin: 6px 0 0; padding: 0; list-style: none; }
+#roster-list { max-height: 225px; overflow: auto; overflow-wrap: anywhere; }
+#roster-list li { padding: 4px 0; }
+#roster-status, #quick-empty { color: var(--muted); font-size: .85rem; }
+.quick-media { border-top: 1px solid var(--line); margin-top: 17px; padding-top: 14px; }
+#quick-list { display: grid; gap: 6px; max-height: 225px; overflow: auto; }
+#quick-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.quick-send { display: flex; justify-content: space-between; align-items: center; gap: 6px; text-align: left; min-width: 0; }
+.quick-send span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-send small { color: var(--muted); flex: none; }
 .columns { display: grid; grid-template-columns: minmax(225px, .75fr) minmax(315px, 1.45fr); gap: 16px; align-items: start; }
 .card { background: var(--card); padding: clamp(16px, 2.4vw, 26px); border: 1px solid var(--line); border-radius: 18px; }
 h2 { font-size: 1.38rem; margin-bottom: 15px; letter-spacing: -.03em; }
