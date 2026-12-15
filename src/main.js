@@ -57,6 +57,7 @@ const overlaySend = (channel, value) => {
   if (overlay && !overlay.isDestroyed()) overlay.webContents.send(channel, value)
 }
 const state = () => ({
+  version: app.getVersion(),
   origin: room?.origin || '', connected: !!room?.connected, count: room?.count || 0, members: room?.members,
   hosting: !!relay, publicAddress: publicAddress || '', muted, paused, publicMode, publicUnavailable,
   discord: !!closeDiscord, update: updateState, settings,

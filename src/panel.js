@@ -18,15 +18,13 @@ let quickKind = ''
 let quickFolder = ''
 let editingClip
 let freePlacement
+const pages = ['chat', 'rooms', 'settings', 'admin']
 const anchors = { t: 0, m: 50, b: 100, l: 0, c: 50, r: 100 }
 
 const fileHint = () => 'Image, GIF, vidéo ou son · ' + (state.publicMode ? '100 Mo max.' : '2 Go max.')
 
 function showUpdate(update) {
-  $('chat-panel').hidden = !!update || page !== 'chat'
-  $('settings-panel').hidden = !!update || page !== 'settings'
-  $('quick-panel').hidden = !!update || page !== 'quick'
-  $('admin-panel').hidden = !!update || page !== 'admin'
+  for (const id of pages) $(id + '-panel').hidden = !!update || page !== id
   $('pages').hidden = !!update
   $('connection-tools').hidden = !!update
   $('update-panel').hidden = !update
@@ -50,10 +48,12 @@ function notice(text, error = false) {
 
 function refresh(next = state) {
   state = next
+  $('app-version').textContent = state.version ? 'Version ' + state.version : ''
+  $('app-version').hidden = !state.version
   if (page === 'admin' && !state.admin) page = 'chat'
   showUpdate(state.update)
   $('open-admin').hidden = !state.admin
-  for (const id of ['chat', 'settings', 'quick', 'admin']) $('open-' + id).setAttribute('aria-pressed', id === page)
+  for (const id of pages) $('open-' + id).setAttribute('aria-pressed', id === page)
   const preferences = state.settings || {}
   document.documentElement.dataset.theme = preferences.theme || 'dark'
   $('theme').value = preferences.theme || 'dark'
@@ -82,7 +82,8 @@ function refresh(next = state) {
   $('integrations').hidden = !state.hosting
   $('webhook').disabled = !state.publicAddress
   $('join-form').hidden = !!state.hosting
-  $('leave').hidden = !state.origin && !state.publicMode
+  $('joining-unavailable').hidden = !state.hosting
+  $('leave').hidden = !!state.hosting || (!state.origin && !state.publicMode)
   if (!attached) $('file-name').textContent = fileHint()
   $('discord-stop').hidden = !state.discord
   $('mute').textContent = state.muted ? 'Rétablir le son chez moi' : 'Tout couper chez moi'
@@ -204,12 +205,10 @@ function showQuickItems(items) {
       refresh()
       const result = await call('quick-select', item.id)
       quickEditing = false
-      if (result?.value) page = 'chat'
       refresh()
       if (result?.value) {
         notice('Clip ajouté au formulaire.')
-        $('compose-title').scrollIntoView({ block: 'nearest' })
-        $('caption-text').focus({ preventScroll: true })
+        if (page === 'chat') $('caption-text').focus()
       }
     }
     const remove = document.createElement('button')
@@ -300,7 +299,7 @@ $('clip-edit').onsubmit = async event => {
   }
 }
 
-for (const id of ['chat', 'settings', 'quick', 'admin']) $('open-' + id).onclick = async () => {
+for (const id of pages) $('open-' + id).onclick = async () => {
   page = id
   refresh()
   if (id === 'admin') await loadAdmin()
