@@ -59,6 +59,7 @@ function refresh(next = state) {
   $('theme').value = preferences.theme || 'dark'
   $('hud').value = preferences.hud || 100
   $('hud-size').value = $('hud').value + ' %'
+  document.documentElement.style.setProperty('--interface-scale', Number($('hud').value) / 100)
   $('hide-own').checked = !!preferences.hideOwn
   $('game-mode').checked = !!preferences.game
   $('silent-send').checked = !!preferences.silentSend
