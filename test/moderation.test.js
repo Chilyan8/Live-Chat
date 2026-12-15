@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { once } = require('node:events')
+const { on, once } = require('node:events')
 const { randomBytes } = require('node:crypto')
 const fs = require('node:fs/promises')
 const os = require('node:os')
@@ -40,9 +40,16 @@ function rejected(relay, device) {
       res.resume()
       req.destroy()
       client.terminate()
-      resolve(res.statusCode)
+      resolve({ status: res.statusCode, headers: res.headers })
     })
   })
+}
+
+async function messageMatching(client, matches) {
+  for await (const [raw] of on(client, 'message', { signal: AbortSignal.timeout(3000) })) {
+    const message = JSON.parse(raw)
+    if (matches(message)) return message
+  }
 }
 
 test('les droits, sanctions et actions restent cohérents après reconnexion et redémarrage', async context => {
@@ -65,10 +72,13 @@ test('les droits, sanctions et actions restent cohérents après reconnexion et 
   assert.equal((await admin('grant', moderator)).status, 200)
   assert.equal((await request(relay, '/admin', moderator, { action: 'grant', target: memberId(guest) })).status, 403)
 
-  assert.equal((await admin('mute', guest, { reason: 'Essai de modération' })).status, 200)
-  const arrival = once(member, 'message')
+  const muteReason = 'Essai de modération'
+  const mute = messageMatching(member, message => message.permission?.muted)
+  assert.equal((await admin('mute', guest, { reason: muteReason })).status, 200)
+  assert.equal((await mute).permission.muteReason, muteReason)
+  const arrival = messageMatching(member, message => message.event?.text === 'Bonjour')
   assert.equal((await send(owner)).status, 201)
-  assert.equal(JSON.parse((await arrival)[0]).event.text, 'Bonjour')
+  assert.equal((await arrival).event.text, 'Bonjour')
   assert.equal((await send(guest)).status, 403)
   assert.equal((await request(relay, '/broadcast/uploads', guest, { type: 'video/mp4', size: 12 })).status, 403)
   assert.equal((await request(relay, '/broadcast/links', guest, { url: 'https://example.org/clip.mp4' })).status, 403)
@@ -78,22 +88,29 @@ test('les droits, sanctions et actions restent cohérents après reconnexion et 
   const kickClose = once(expelled, 'close')
   assert.equal((await admin('kick', kicked)).status, 200)
   assert.equal((await kickClose)[0], 4008)
-  assert.equal(await rejected(relay, kicked), 403)
+  assert.equal((await rejected(relay, kicked)).status, 403)
+  const banReason = 'Liens répétés\naprès avertissement 🚫'
+  const ban = messageMatching(member, message => message.moderation?.kind === 'ban')
   const banClose = once(member, 'close')
-  assert.equal((await admin('ban', guest)).status, 200)
+  assert.equal((await admin('ban', guest, { reason: banReason })).status, 200)
+  assert.equal((await ban).moderation.reason, banReason)
   assert.equal((await banClose)[0], 4003)
-  assert.equal(await rejected(relay, guest), 403)
+  assert.equal((await rejected(relay, guest)).headers['x-live-chat-banned'], '1')
   assert.equal((await send(guest)).status, 403)
 
   relay.close()
   relay = await startRelay({ moderation: store })
-  assert.equal(await rejected(relay, guest), 403)
+  const denied = await rejected(relay, guest)
+  assert.equal(denied.status, 403)
+  assert.equal(Buffer.from(denied.headers['x-live-chat-ban-reason'], 'base64url').toString(), banReason)
   assert.equal((await admin('unban', guest)).status, 200)
   const rejoined = socket(relay, guest, 'Invité renommé')
   await once(rejoined, 'open')
   assert.equal((await admin('approve', guest)).status, 200)
   assert.equal((await admin('restrict', guest, { enabled: true })).status, 200)
-  assert.equal(await rejected(relay, newcomer), 403)
+  const waiting = await rejected(relay, newcomer)
+  assert.equal(waiting.status, 403)
+  assert.equal(waiting.headers['x-live-chat-banned'], undefined)
   assert.equal((await admin('approve', newcomer)).status, 200)
   await once(socket(relay, newcomer, 'Nouveau'), 'open')
   const response = await request(relay, '/admin', owner, undefined, proof)
@@ -101,6 +118,6 @@ test('les droits, sanctions et actions restent cohérents après reconnexion et 
   for (const action of ['grant', 'mute', 'unmute', 'kick', 'ban', 'unban', 'restrict', 'approve']) {
     assert.ok(logs.some(log => log.action === action && Date.parse(log.at)), action)
   }
-  assert.ok(logs.some(log => log.reason === 'Essai de modération'))
+  assert.ok(logs.some(log => log.reason === muteReason))
   assert.ok(members.some(entry => entry.id === memberId(moderator) && entry.admin))
 })

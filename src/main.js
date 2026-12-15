@@ -53,6 +53,9 @@ const preferences = desktopSettings(() => path.join(app.getPath('userData'), 'se
 const panelSend = (channel, value) => {
   if (panel && !panel.isDestroyed()) panel.webContents.send(channel, value)
 }
+function reportSanction(kind, reason) {
+  panelSend('room-sanction', { kind, reason: typeof reason === 'string' ? reason.slice(0, 140) : '' })
+}
 const overlaySend = (channel, value) => {
   if (overlay && !overlay.isDestroyed()) overlay.webContents.send(channel, value)
 }
@@ -191,6 +194,7 @@ function connect(origin, key, isPublic = false) {
     })
     connection.socket = socket
     let refused = false
+    let banReported = false
     socket.on('unexpected-response', (request, response) => {
       response.resume()
       if (app.isPackaged && isPublic && response.statusCode === 426 && room === connection) {
@@ -205,7 +209,11 @@ function connect(origin, key, isPublic = false) {
       refused = [401, 403, 404].includes(response.statusCode)
       if (response.headers['x-live-chat-restricted'] && room === connection) {
         disconnect()
-        panelSend('notice', 'Accès refusé. Un admin peut vérifier ton accès au salon.')
+        if (response.headers['x-live-chat-banned'] === '1') {
+          const encoded = response.headers['x-live-chat-ban-reason']
+          const reason = typeof encoded === 'string' ? Buffer.from(encoded.slice(0, 768), 'base64url').toString() : ''
+          reportSanction('ban', reason)
+        } else panelSend('notice', 'Accès refusé. Un admin peut vérifier ton accès au salon.')
       }
       if (room === connection && refused && !isPublic) panelSend('notice', 'Accès refusé. Vérifie l’invitation.')
       request.destroy()
@@ -235,10 +243,16 @@ function connect(origin, key, isPublic = false) {
       if (!message || typeof message !== 'object') return
       if (message.controls === true) connection.controls = true
       if (Number.isFinite(message.now)) connection.offset = message.now - Date.now()
+      if (message.moderation?.kind === 'ban' && !banReported) {
+        banReported = true
+        reportSanction('ban', message.moderation.reason)
+      }
       if (message.permission) {
+        const newlyMuted = !connection.sendBlocked && message.permission.muted === true
         connection.admin = connection.owner || message.permission.admin === true
         connection.sendBlocked = message.permission.muted === true
         reportState()
+        if (newlyMuted) reportSanction('mute', message.permission.muteReason)
       }
       if (typeof message.stopped === 'string') {
         overlaySend('stop-show', message.stopped)
@@ -263,7 +277,10 @@ function connect(origin, key, isPublic = false) {
       if (room !== connection) return
       if ([4003, 4008].includes(code)) {
         disconnect()
-        panelSend('notice', reason.toString() || 'Accès au salon interrompu.')
+        if (banReported) return
+        const detail = reason.toString()
+        if (code === 4003 && detail === 'Accès banni') reportSanction('ban')
+        else panelSend('notice', detail || 'Accès au salon interrompu.')
         return
       }
       if (isPublic) publicUnavailable = true

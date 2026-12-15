@@ -60,7 +60,9 @@
         </div>
         <div class="quick-folder-tools">
           <div id="quick-folders" class="row quick-tabs" role="group" aria-label="Dossiers"></div>
-          <button type="button" class="quiet" id="quick-new-folder" aria-controls="quick-folder-form" aria-expanded="false">Nouveau dossier</button>
+          <button type="button" class="quiet icon-button" id="quick-new-folder" title="Nouveau dossier" aria-label="Nouveau dossier" aria-controls="quick-folder-form" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M12 11v6m-3-3h6"/></svg>
+          </button>
         </div>
         <form id="quick-folder-form" class="row" hidden>
           <input id="quick-folder-name" maxlength="50" aria-label="Nom du dossier" placeholder="Nom du dossier" required>
@@ -232,13 +234,26 @@
     </section>
     <section id="admin-panel" class="card page-panel" hidden>
       <div class="compose-heading"><h2>Administration du salon</h2><button id="admin-refresh" class="quiet" type="button">Actualiser</button></div>
-      <label id="restrict-label"><input id="restrict-room" type="checkbox"> Exiger l’approbation des nouveaux membres</label>
+      <label id="restrict-label"><input id="restrict-room" type="checkbox" aria-describedby="restrict-help"> Exiger l’approbation des nouveaux membres</label>
+      <p id="restrict-help" class="secondary-copy">Après une tentative de connexion, le membre apparaît dans la liste. Clique sur Approuver, puis demande-lui de rejoindre de nouveau. Activer cette option déconnecte les membres qui n’ont pas encore été approuvés.</p>
       <label for="admin-reason">Motif de la prochaine action (facultatif)</label>
       <input id="admin-reason" maxlength="140">
       <ul id="admin-members" class="admin-list"></ul>
       <h3>Journal des actions</h3>
       <ol id="admin-logs" class="admin-list"></ol>
     </section>
+    <dialog id="sanction-dialog" aria-labelledby="sanction-title" aria-describedby="sanction-message sanction-reason">
+      <h2 id="sanction-title"></h2>
+      <p id="sanction-message"></p>
+      <p id="sanction-reason"></p>
+      <form method="dialog"><button class="primary" type="submit" autofocus>Compris</button></form>
+    </dialog>
+    <template id="quick-edit-icon">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M10 3h4l.6 2.8 2 .9L19 5.2l2 2-1.6 2.4.8 2.1 2.8.6V15l-2.8.6-.8 2.1 1.6 2.4-2 2-2.4-1.5-2 .8L14 24h-4l-.6-2.6-2-.8L5 22.1l-2-2 1.6-2.4-.8-2.1L1 15v-2.7l2.8-.6.8-2.1L3 7.2l2-2 2.4 1.5 2-.9Z" transform="translate(2 1) scale(.83)"/>
+        <circle cx="12" cy="12.2" r="3"/>
+      </svg>
+    </template>
     <dialog id="clip-dialog">
       <form id="clip-edit">
         <h2>Modifier le clip</h2>

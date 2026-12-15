@@ -92,6 +92,8 @@ function refresh(next = state) {
   $('pause').setAttribute('aria-pressed', !!state.paused)
   $('send').disabled = !state.connected || state.sendBlocked || sending
   $('send').title = state.sendBlocked ? 'Envois bloqués par un admin' : ''
+  const sanction = $('sanction-dialog')
+  if (!state.sendBlocked && sanction.open && sanction.dataset.kind === 'mute') sanction.close()
   $('file').disabled = sending
   $('caption-text').readOnly = $('seconds').readOnly = sending
   for (const id of ['remove', 'soundtrack-add', 'soundtrack-remove']) $(id).disabled = sending
@@ -227,9 +229,10 @@ function showQuickItems(items) {
     }
     const edit = document.createElement('button')
     edit.type = 'button'
-    edit.className = 'quiet'
-    edit.textContent = 'Modifier'
-    edit.setAttribute('aria-label', 'Modifier ' + title)
+    edit.className = 'quiet icon-button'
+    edit.title = 'Modifier ' + title
+    edit.setAttribute('aria-label', edit.title)
+    edit.append($('quick-edit-icon').content.cloneNode(true))
     edit.onclick = () => {
       editingClip = item.id
       $('clip-label').value = item.label || item.name
@@ -326,6 +329,7 @@ async function loadAdmin(action) {
     if (!result?.value || !state.admin) return
     const { members, logs, rights, restricted, self, owner } = result.value
     $('restrict-label').hidden = rights !== 'owner'
+    $('restrict-help').hidden = rights !== 'owner'
     $('restrict-room').checked = restricted
     $('admin-members').replaceChildren(...members.map(member => {
       const row = document.createElement('li')
@@ -630,6 +634,16 @@ window.desktop.on('movie-progress', value => {
   if (sending) notice('Conversion de la vidéo MOV… ' + value + ' %')
 })
 window.desktop.on('notice', message => notice(message, true))
+window.desktop.on('room-sanction', ({ kind, reason }) => {
+  const dialog = $('sanction-dialog')
+  const banned = kind === 'ban'
+  dialog.dataset.kind = kind
+  $('sanction-title').textContent = banned ? 'Tu as été banni du salon' : 'Tes envois sont bloqués'
+  $('sanction-message').textContent = banned ? 'Tu ne peux plus rejoindre ce salon tant que le ban est actif.'
+    : 'Tu ne peux plus rien envoyer dans ce salon. Tu peux toujours recevoir les Live-Chats des autres.'
+  $('sanction-reason').textContent = reason ? 'Motif : ' + reason : 'Aucun motif renseigné.'
+  if (!dialog.open) dialog.showModal()
+})
 window.desktop.on('tiktok-fallback', available => { $('open-tiktok').hidden = !available })
 window.desktop.on('discord-status', message => { $('discord-status').textContent = message })
 window.desktop.on('upload-progress', progress => {

@@ -8,7 +8,7 @@ const commands = [
   'quick-list', 'quick-folders', 'quick-create-folder', 'quick-import', 'quick-remove', 'quick-select', 'quick-edit',
   'admin', 'save-settings', 'stop-show'
 ]
-const updates = ['room-state', 'notice', 'discord-status', 'upload-progress', 'tiktok-fallback', 'attachment', 'attachment-thumbnail', 'mix-progress', 'movie-progress']
+const updates = ['room-state', 'room-sanction', 'notice', 'discord-status', 'upload-progress', 'tiktok-fallback', 'attachment', 'attachment-thumbnail', 'mix-progress', 'movie-progress']
 
 contextBridge.exposeInMainWorld('desktop', {
   call(name, ...args) {

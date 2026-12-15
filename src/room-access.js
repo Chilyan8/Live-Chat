@@ -48,7 +48,9 @@ async function createRoomAccess({ ownerKey, file }) {
     const record = state.members[id]
     if (!id) throw accessError(403, 'Mets à jour Live-Chat pour rejoindre ce salon.')
     if (owner) return
-    if (record?.banned) throw accessError(403, 'Ton accès à ce salon a été banni.')
+    if (record?.banned) {
+      throw Object.assign(accessError(403, 'Ton accès à ce salon a été banni.'), { banReason: record.banReason || '' })
+    }
     if ((kicked.get(id) || 0) > Date.now()) throw accessError(403, 'Tu as été expulsé. Réessaie dans quelques instants.')
     if (state.restricted && !record?.approved) throw accessError(403, 'Un admin doit approuver ton accès à ce salon.')
     if (send && record?.muted) throw accessError(403, 'Un admin a bloqué tes envois dans ce salon.')
@@ -83,8 +85,10 @@ async function createRoomAccess({ ownerKey, file }) {
       if (state.members[target]?.admin && rights !== 'owner') throw accessError(403, 'Seul le propriétaire peut modifier un admin.')
       const next = structuredClone(state)
       const name = seen.get(target) || state.members[target]?.name || 'Sans pseudo'
+      const reason = typeof input.reason === 'string' ? input.reason.trim().slice(0, 140) : ''
       const changes = {
-        ban: { banned: true }, unban: { banned: false }, mute: { muted: true }, unmute: { muted: false },
+        ban: { banned: true, banReason: reason }, unban: { banned: false, banReason: undefined },
+        mute: { muted: true, muteReason: reason }, unmute: { muted: false, muteReason: undefined },
         approve: { approved: true }, grant: { approved: true, admin: true }, revoke: { admin: false }
       }
       if (Object.hasOwn(changes, action)) {
@@ -94,7 +98,7 @@ async function createRoomAccess({ ownerKey, file }) {
       next.logs.push({
         action, at: new Date().toISOString(), actor: seen.get(actor) || (rights === 'owner' ? 'Propriétaire' : 'Admin'),
         target: action === 'restrict' ? (next.restricted ? 'Accès sur approbation' : 'Accès ouvert') : name,
-        reason: typeof input.reason === 'string' ? input.reason.trim().slice(0, 140) : ''
+        reason
       })
       if (next.logs.length > 1000) next.logs.shift()
       if (file) {
@@ -108,13 +112,18 @@ async function createRoomAccess({ ownerKey, file }) {
         for (const [id, until] of kicked) if (until <= Date.now()) kicked.delete(id)
         kicked.set(target, Date.now() + 30_000)
       }
-      return { action, target }
+      return { action, target, reason }
     })
     queue = work.catch(() => {})
     return work
   }
 
-  return { role, check, observe, snapshot, change, muted: id => !!state.members[id]?.muted }
+  function muteReason(id) {
+    const record = state.members[id]
+    return record?.muted ? record.muteReason || '' : undefined
+  }
+
+  return { role, check, observe, snapshot, change, muteReason }
 }
 
 module.exports = { token, localToken, memberId, createRoomAccess }

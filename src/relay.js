@@ -337,9 +337,10 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
         if (request.method === 'POST') {
           const input = JSON.parse((await readBody(request, 4096)).toString())
           if (input?.target === ownerMember) throw issue(403, 'Le propriétaire est protégé.')
-          const { action, target } = await access.change(member, proof, input)
+          const { action, target, reason } = await access.change(member, proof, input)
           for (const client of sockets.clients) {
             if (client.member === target && (action === 'ban' || action === 'kick')) {
+              if (action === 'ban') send(client, { moderation: { kind: 'ban', reason } })
               client.close(action === 'ban' ? 4003 : 4008, action === 'ban' ? 'Accès banni' : 'Expulsé du salon')
               continue
             }
@@ -417,7 +418,9 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
   }
 
   function sendAccess(client) {
-    if (access) send(client, { permission: { admin: !!access.role(client.member), muted: access.muted(client.member) } })
+    if (!access) return
+    const muteReason = access.muteReason(client.member)
+    send(client, { permission: { admin: !!access.role(client.member), muted: muteReason !== undefined, muteReason } })
   }
 
   server.on('upgrade', (request, socket, head) => {
@@ -434,8 +437,11 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
     const member = memberId(request.headers['x-live-chat-device'])
     const name = normalize({ senderName: Buffer.from((request.headers['x-live-chat-name'] || '').slice(0, 144), 'base64url').toString() }).senderName
     access?.observe(member, name)
-    try { authorize(member) } catch {
-      socket.end('HTTP/1.1 403 Forbidden\r\nX-Live-Chat-Restricted: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+    try { authorize(member) } catch (error) {
+      const ban = typeof error.banReason === 'string'
+        ? 'X-Live-Chat-Banned: 1\r\nX-Live-Chat-Ban-Reason: ' + Buffer.from(error.banReason).toString('base64url') + '\r\n'
+        : ''
+      socket.end('HTTP/1.1 403 Forbidden\r\nX-Live-Chat-Restricted: 1\r\n' + ban + 'Connection: close\r\nContent-Length: 0\r\n\r\n')
       return
     }
     sockets.handleUpgrade(request, socket, head, client => {
