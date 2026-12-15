@@ -17,9 +17,9 @@ test('les liens média et le salon public exigent une destination HTTPS publique
   assert.equal(publicIPv4('8.8.8.8'), true)
   assert.equal(mediaUrl('https://cdn.example.org/test.gif?signature=a#t=8').href, 'https://cdn.example.org/test.gif?signature=a')
   const key = 'a'.repeat(32)
-  const origin = 'https://example-room.app.lhr.life'
-  for (const invalid of ['http://test.app.lhr.life', 'https://test.app.lhr.life.invalid',
-    'https://test.app.lhr.life/path', 'https://old.trycloudflare.com']) {
+  const origin = 'https://example-room.run.pinggy-free.link'
+  for (const invalid of ['http://test.run.pinggy-free.link', origin + '.invalid',
+    origin + '/path', 'https://old.trycloudflare.com', 'https://old.app.lhr.life']) {
     assert.throws(() => publicRoomEntry({ version: 1, origin: invalid, key }))
   }
   assert.deepEqual(publicRoomEntry({ version: 1, origin, key }), { origin, key })

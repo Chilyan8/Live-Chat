@@ -224,7 +224,8 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
     const now = Date.now()
     prune(now)
     if (outgoing.length >= 5) throw issue(429, 'La file est pleine. Réessaie dans quelques secondes.')
-    const preparation = tiktok ? 3200 : file ? 1800 : 450
+    const smallImage = publicRoom && file?.type.startsWith('image/') && file.size <= 1024 * 1024
+    const preparation = tiktok ? 3200 : smallImage ? 600 : file ? 1800 : 450
     const startAt = Math.max(now + preparation, (outgoing.at(-1)?.endsAt || 0) + 180)
     const event = {
       ...options,

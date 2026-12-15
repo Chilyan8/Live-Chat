@@ -34,7 +34,16 @@ function stop(show) {
 
 function begin(show) {
   const { event, media, card } = show
-  if (Date.now() >= event.endsAt) return stop(show)
+  if (!pending.has(event.id)) return
+  if (show.waitForImage) {
+    if (!media.complete || !media.naturalWidth) return
+    clearTimeout(show.stop)
+    show.stop = setTimeout(() => stop(show), event.endsAt - event.startAt)
+  } else if (Date.now() >= event.endsAt) return stop(show)
+  // A slow download must never replace a newer message.
+  for (const previous of pending.values()) {
+    if (previous.waitForImage && previous.event.startAt < event.startAt) stop(previous)
+  }
   if (active) stop(active)
   active = show
   stage.className = event.position
@@ -126,7 +135,9 @@ function senderBadge(event) {
 }
 
 function schedule(event) {
-  if (event.endsAt <= Date.now() || event.endsAt - Date.now() > 0x7fffffff ||
+  const waitForImage = event.publicRoom && event.kind === 'image'
+  const deadline = waitForImage ? Math.max(event.endsAt, event.startAt + 20000) : event.endsAt
+  if (deadline <= Date.now() || event.endsAt - Date.now() > 0x7fffffff ||
       event.endsAt <= event.startAt || pending.has(event.id) || pending.size >= 5) return
   const card = document.createElement('article')
   card.className = 'show'
@@ -183,11 +194,20 @@ function schedule(event) {
     }
     content.append(caption)
   }
-  const show = { event, card, content, media }
+  const show = { event, card, content, media, waitForImage }
   pending.set(event.id, show)
+  if (waitForImage) {
+    media.addEventListener('load', () => {
+      if (Date.now() >= event.startAt && active !== show) {
+        clearTimeout(show.start)
+        begin(show)
+      }
+    }, { once: true })
+    media.addEventListener('error', () => stop(show), { once: true })
+  }
   if (event.kind === 'tiktok') stage.append(card)
   show.start = setTimeout(() => begin(show), Math.max(0, event.startAt - Date.now()))
-  show.stop = setTimeout(() => stop(show), event.endsAt - Date.now())
+  show.stop = setTimeout(() => stop(show), deadline - Date.now())
 }
 
 window.shows.show(schedule)

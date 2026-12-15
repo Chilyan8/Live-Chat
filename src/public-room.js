@@ -4,9 +4,10 @@ const DIRECTORY_FILE = 'room.json'
 const DIRECTORY_URL = 'https://raw.githubusercontent.com/' + REPOSITORY + '/refs/heads/' + DIRECTORY_BRANCH + '/' + DIRECTORY_FILE
 const DIRECTORY_API = 'https://api.github.com/repos/' + REPOSITORY + '/contents/' + DIRECTORY_FILE + '?ref=' + DIRECTORY_BRANCH
 let lastApiLookup = 0
+let retryLookup = false
 
 function validPublicOrigin(origin) {
-  return typeof origin === 'string' && /^https:\/\/[a-z0-9-]{1,63}\.(?:app\.)?lhr\.life$/.test(origin)
+  return typeof origin === 'string' && /^https:\/\/[a-z0-9-]{1,63}\.run\.pinggy-free\.link$/.test(origin)
 }
 
 function publicRoomEntry(data) {
@@ -28,16 +29,24 @@ async function fetchEntry(url, signal, accept) {
 }
 
 async function findPublicRoom(signal, previousOrigin) {
-  const url = previousOrigin ? DIRECTORY_URL + '?retry=' + Math.floor(Date.now() / 15000) : DIRECTORY_URL
-  const entry = await fetchEntry(url, signal, 'application/json').catch(() => null)
-  if (entry && entry.origin !== previousOrigin) return entry
-  if (!signal.aborted && Date.now() - lastApiLookup >= 60_000) {
+  // The raw file can still point to the expired tunnel for several minutes.
+  if (!signal.aborted && Date.now() - lastApiLookup >= (retryLookup ? 10000 : 60000)) {
     lastApiLookup = Date.now()
-    const fresh = await fetchEntry(DIRECTORY_API, signal, 'application/vnd.github.raw+json').catch(() => null)
+    const fresh = await fetchEntry(DIRECTORY_API + '&t=' + Date.now(), signal, 'application/vnd.github.raw+json').catch(() => null)
+    retryLookup = !retryLookup && !!fresh && fresh.origin === previousOrigin
     if (fresh) return fresh
   }
+  const url = previousOrigin ? DIRECTORY_URL + '?retry=' + Math.floor(Date.now() / 15000) : DIRECTORY_URL
+  const entry = await fetchEntry(url, signal, 'application/json').catch(() => null)
   if (entry) return entry
   throw new Error('Le salon public est indisponible.')
 }
 
-module.exports = { REPOSITORY, DIRECTORY_BRANCH, DIRECTORY_FILE, validPublicOrigin, publicRoomEntry, findPublicRoom }
+function installMediaHeaders(session) {
+  session.webRequest.onBeforeSendHeaders({ urls: ['https://*.run.pinggy-free.link/media/*'] }, (details, callback) => {
+    details.requestHeaders['X-Pinggy-No-Screen'] = '1'
+    callback({ requestHeaders: details.requestHeaders })
+  })
+}
+
+module.exports = { REPOSITORY, DIRECTORY_BRANCH, DIRECTORY_FILE, validPublicOrigin, publicRoomEntry, findPublicRoom, installMediaHeaders }

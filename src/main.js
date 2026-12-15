@@ -12,7 +12,7 @@ const { checkForUpdate, compareVersions } = require('./updates')
 const { installUpdate, newestInstallation } = require('./install-update')
 const { mediaUrl } = require('./media-link')
 const { resolveTikTok, validTikTokPost } = require('./tiktok')
-const { findPublicRoom } = require('./public-room')
+const { findPublicRoom, installMediaHeaders } = require('./public-room')
 const { createTray } = require('./tray')
 const { createEditor, discardRender, localSource, mediaFilters, renderTemporary } = require('./editor-window')
 const { QUICKTIME, LOCAL_FORMATS } = require('./local-formats')
@@ -111,7 +111,7 @@ function connect(origin, key, isPublic = false) {
     if (event.kind === 'tiktok' && !validTikTokPost(event.tiktok?.url, event.tiktok?.id)) return
     overlaySend('show-media', {
       id: event.id, kind: event.kind, ...normalize(event),
-      fileSize: event.fileSize,
+      fileSize: event.fileSize, publicRoom: isPublic,
       tiktok: event.tiktok,
       startAt: event.startAt - connection.offset, endsAt: event.endsAt - connection.offset,
       url: new URL('/media/' + event.id, origin).href
@@ -621,6 +621,7 @@ async function start() {
     }
   })
   overlay.setAlwaysOnTop(true, 'screen-saver')
+  installMediaHeaders(overlay.webContents.session)
   overlay.setIgnoreMouseEvents(true)
   overlayBounds()
   screen.on('display-metrics-changed', overlayBounds)

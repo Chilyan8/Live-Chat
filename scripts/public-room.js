@@ -1,6 +1,8 @@
 const { spawn, execFileSync } = require('node:child_process')
 const path = require('node:path')
 const { createInterface } = require('node:readline')
+const { mkdtempSync, rmSync } = require('node:fs')
+const { tmpdir } = require('node:os')
 const { setTimeout: delay } = require('node:timers/promises')
 const { startRelay } = require('../src/relay')
 const { REPOSITORY, DIRECTORY_BRANCH, DIRECTORY_FILE, validPublicOrigin, publicRoomEntry } = require('../src/public-room')
@@ -55,25 +57,23 @@ async function publishDirectory(token, origin, key) {
   })
 }
 
-function openTunnel(origin) {
+function openTunnel(origin, identity) {
   const { port } = new URL(origin)
   const child = spawn('ssh.exe', [
-    '-F', 'none', '-T', '-o', 'BatchMode=yes', '-o', 'IdentityAgent=none', '-o', 'IdentityFile=none',
-    '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=scripts/localhost-run.hosts',
+    '-4', '-F', 'none', '-T', '-p', '443', '-i', identity,
+    '-o', 'BatchMode=yes', '-o', 'IdentityAgent=none', '-o', 'IdentitiesOnly=yes',
+    '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=scripts/pinggy.hosts',
     '-o', 'ExitOnForwardFailure=yes', '-o', 'ConnectTimeout=15',
     '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
-    '-R', '80:127.0.0.1:' + port, 'nokey@localhost.run', '--', '--output', 'json'
+    '-R', '80:127.0.0.1:' + port, 'livechat@free.pinggy.io'
   ], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
   let publicOrigin
   let exited = false
   createInterface({ input: child.stdout }).on('line', line => {
-    let event
-    try { event = JSON.parse(line) } catch { return }
-    if (event?.type !== 'run.localhost.tunnel.registered') return
-    const candidate = 'https://' + event.subject
+    const candidate = line.trim()
     if (!validPublicOrigin(candidate)) return
     publicOrigin = candidate
-    console.log('Tunnel localhost.run · ' + candidate)
+    console.log('Tunnel Pinggy · ' + candidate)
   })
   child.stderr.resume()
   child.once('error', error => { exited = true; console.error(error.message) })
@@ -108,9 +108,13 @@ async function main() {
   await checkVersion()
   const relay = await startRelay({ publicRoom: true, port: 37121, minimumVersion: () => minimum })
   const versionTimer = setInterval(checkVersion, 3 * 60_000)
+  const temp = mkdtempSync(path.join(tmpdir(), 'live-chat-ssh-'))
   try {
+    // Anonymous SSH login, independent of the host's personal keys.
+    const identity = path.join(temp, 'session')
+    execFileSync('ssh-keygen.exe', ['-q', '-t', 'ed25519', '-N', '', '-C', 'live-chat', '-f', identity], { windowsHide: true })
     while (!stop.signal.aborted) {
-      const tunnel = openTunnel(relay.origin)
+      const tunnel = openTunnel(relay.origin, identity)
       try {
         const deadline = Date.now() + 60_000
         let published
@@ -118,7 +122,7 @@ async function main() {
         while (!tunnel.exited() && !stop.signal.aborted) {
           const origin = tunnel.origin()
           if (!origin) {
-            if (Date.now() > deadline) throw new Error('Aucune adresse reçue de localhost.run.')
+            if (Date.now() > deadline) throw new Error('Aucune adresse reçue de Pinggy.')
             await delay(1000, undefined, { signal: stop.signal })
             continue
           }
@@ -147,18 +151,23 @@ async function main() {
       } finally {
         tunnel.child.kill()
       }
-      if (!stop.signal.aborted) await delay(4000, undefined, { signal: stop.signal })
+      if (!stop.signal.aborted) await delay(1000, undefined, { signal: stop.signal })
     }
   } finally {
     clearInterval(versionTimer)
     relay.close()
+    rmSync(temp, { recursive: true, force: true })
   }
 }
 
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop.abort())
-main().catch(error => {
-  if (!stop.signal.aborted) {
-    console.error(error.message)
-    process.exitCode = 1
-  }
-})
+if (require.main === module) {
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop.abort())
+  main().catch(error => {
+    if (!stop.signal.aborted) {
+      console.error(error.message)
+      process.exitCode = 1
+    }
+  })
+}
+
+module.exports = { openTunnel }
