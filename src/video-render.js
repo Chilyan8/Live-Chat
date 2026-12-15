@@ -129,6 +129,16 @@ function scaleFilter(ratio) {
   return `scale='max(2,trunc(iw*${ratio}/2)*2)':'max(2,trunc(ih*${ratio}/2)*2)'`
 }
 
+async function mediaThumbnail(source, signal) {
+  const chunks = []
+  await ffmpeg([
+    '-loglevel', 'error', ...inputArgs(source),
+    '-map', '0:v:0', '-frames:v', '1', '-vf', scaleFilter('min(1,min(320/iw,240/ih))'),
+    '-c:v', 'mjpeg', '-threads', '1', '-f', 'image2pipe', 'pipe:1'
+  ], { signal, onData: chunk => chunks.push(chunk) })
+  return 'data:image/jpeg;base64,' + Buffer.concat(chunks).toString('base64')
+}
+
 async function renderProject(project, output, { cwd, signal, onProgress }) {
   const { clips, caption, aspect } = project
   const soundtracks = project.soundtracks || (project.soundtrack ? [project.soundtrack] : [])
@@ -196,4 +206,4 @@ async function renderProject(project, output, { cwd, signal, onProgress }) {
   ], { cwd, signal, progress: seconds => onProgress(Math.min(99, Math.floor(100 * seconds / total))) })
 }
 
-module.exports = { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, makeMoviePreview, makeAudioPreview, readWaveform, renderProject }
+module.exports = { ASPECTS, MAX_CLIPS, MAX_PROJECT_SECONDS, inspectMedia, makeMoviePreview, makeAudioPreview, readWaveform, mediaThumbnail, renderProject }

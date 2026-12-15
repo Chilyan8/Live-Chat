@@ -2,7 +2,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { connectDiscord } = require('../src/discord')
-const { findPublicRoom } = require('../src/public-room')
+const { localToken } = require('../src/room-access')
 const { sendRequest, sendLink, jsonPost } = require('../src/send')
 const { PUBLIC_ROOM_FILE_LIMIT } = require('../src/protocol')
 
@@ -37,22 +37,11 @@ async function credentials() {
   return { token, channel: config.channel, guild: config.guild, limit: PUBLIC_ROOM_FILE_LIMIT }
 }
 
-function publicRelay() {
-  let entry
-  async function send(operation) {
-    entry ||= await findPublicRoom(shutdown.signal)
-    const room = { origin: localOrigin, key: entry.key, abort: shutdown }
-    try {
-      return await operation(room)
-    } catch (error) {
-      if (error.status !== 401) throw error
-      entry = await findPublicRoom(shutdown.signal, entry.origin)
-      return operation({ ...room, key: entry.key })
-    }
-  }
+function publicRelay(key) {
+  const room = { origin: localOrigin, key, abort: shutdown }
   return {
-    publish: options => send(room => sendRequest(room, '/broadcast', jsonPost(options))),
-    publishLink: (options, url) => send(room => sendLink(room, url, options))
+    publish: options => sendRequest(room, '/webhook', jsonPost(options)),
+    publishLink: (options, url) => sendLink(room, url, options, 'webhook')
   }
 }
 
@@ -60,7 +49,8 @@ async function main() {
   const config = await credentials()
   const health = await fetch(localOrigin + '/health', { signal: AbortSignal.timeout(3000) }).catch(() => null)
   if (!health?.ok) throw new Error('Démarre le relais du salon public sur ce PC.')
-  const disconnect = await connectDiscord(config, publicRelay(), message => console.log(message))
+  const key = await localToken(path.join(path.dirname(configPath), 'discord-relay.key'))
+  const disconnect = await connectDiscord(config, publicRelay(key), message => console.log(message))
   if (shutdown.signal.aborted) disconnect()
   else shutdown.signal.addEventListener('abort', disconnect, { once: true })
 }

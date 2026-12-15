@@ -4,10 +4,10 @@ const commands = [
   'state', 'host', 'stop-host', 'join', 'join-public', 'disconnect', 'copy-invite', 'copy-webhook',
   'choose-file', 'remove-file', 'broadcast', 'mute', 'pause', 'discord-connect', 'discord-disconnect',
   'update-retry', 'update-quit', 'open-tiktok', 'profile-read', 'profile-photo', 'profile-save',
-  'choose-soundtrack', 'remove-soundtrack', 'open-editor', 'probe-tiktok',
-  'quick-list', 'quick-import', 'quick-remove', 'quick-select'
+  'choose-soundtrack', 'remove-soundtrack', 'open-editor',
+  'quick-list', 'quick-import', 'quick-remove', 'quick-select', 'quick-edit', 'admin', 'save-settings', 'stop-show'
 ]
-const updates = ['room-state', 'notice', 'discord-status', 'upload-progress', 'tiktok-fallback', 'attachment', 'mix-progress', 'movie-progress']
+const updates = ['room-state', 'notice', 'discord-status', 'upload-progress', 'tiktok-fallback', 'attachment', 'attachment-thumbnail', 'mix-progress', 'movie-progress']
 
 contextBridge.exposeInMainWorld('desktop', {
   call(name, ...args) {

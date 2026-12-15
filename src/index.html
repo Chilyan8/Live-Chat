@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; frame-src https://www.tiktok.com; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Live-Chat</title>
   <link rel="stylesheet" href="panel.css">
@@ -37,6 +37,11 @@
         <button id="update-quit" class="quiet">Quitter</button>
       </div>
     </section>
+    <nav id="pages" class="row" aria-label="Sections de Live-Chat">
+      <button id="open-chat" type="button" class="quiet" aria-pressed="true">Live-Chat</button>
+      <button id="open-settings" type="button" class="quiet" aria-pressed="false">Paramètres</button>
+      <button id="open-admin" type="button" class="quiet" aria-pressed="false" hidden>Administration</button>
+    </nav>
     <div id="chat-panel" class="columns">
       <section class="card room" aria-labelledby="room-title">
         <div class="profile" id="profile" hidden>
@@ -84,8 +89,10 @@
         <div class="controls">
           <h3>Sur mon écran</h3>
           <div class="row">
-            <button id="mute" class="quiet" aria-pressed="false">Couper le son</button>
+            <button id="mute" class="quiet" aria-pressed="false">Tout couper chez moi</button>
             <button id="pause" class="quiet" aria-pressed="false">Mettre en pause</button>
+            <label><input id="hide-own" type="checkbox"> Masquer mes envois</label>
+            <label><input id="game-mode" type="checkbox"> Mode Jeux · 15 % sur le côté</label>
           </div>
         </div>
         <details id="integrations" hidden>
@@ -124,10 +131,6 @@
             <span id="soundtrack-name"></span>
             <button type="button" id="soundtrack-remove" class="quiet" hidden>Retirer le son</button>
           </div>
-          <div class="media-link">
-            <label for="media-link">Lien média ou TikTok</label>
-            <input id="media-link" type="url" maxlength="3000" placeholder="https://…" autocomplete="off" spellcheck="false">
-          </div>
           <div class="options">
             <div>
               <label for="caption">Légende</label>
@@ -156,20 +159,62 @@
                 <button type="button" data-position="bc" aria-label="En bas au centre"><i></i></button>
                 <button type="button" data-position="br" aria-label="En bas à droite" aria-pressed="true"><i></i></button>
               </div>
+              <div id="virtual-screen" aria-label="Aperçu de la position sur l’écran">
+                <button id="virtual-clip" type="button" aria-label="Déplacer le clip sur l’aperçu avec la souris ou les flèches">
+                  <img id="virtual-media" alt="" hidden><span id="virtual-label">Aperçu</span>
+                </button>
+              </div>
             </fieldset>
           </div>
+          <label><input id="silent-send" type="checkbox"> Envoyer sans son</label>
           <button id="send" class="primary" type="submit" disabled>Envoyer au salon <span aria-hidden="true">↗</span></button>
+          <button id="stop-show" type="button" class="quiet" hidden>Arrêter mon Live-Chat</button>
         </form>
         <section class="quick-media" aria-labelledby="quick-title">
           <div class="compose-heading">
             <h2 id="quick-title">Clips rapides</h2>
             <button type="button" class="quiet" id="quick-import">Importer</button>
           </div>
+          <div class="quick-filters">
+            <input id="quick-search" type="search" aria-label="Rechercher un clip" placeholder="Rechercher un clip">
+            <select id="quick-folder" aria-label="Dossier des clips"><option value="">Tous les dossiers</option></select>
+          </div>
           <p id="quick-empty">Importe des vidéos ou des sons pour les ajouter au formulaire en un clic.</p>
           <ul id="quick-list"></ul>
         </section>
       </section>
     </div>
+    <section id="settings-panel" class="card page-panel" hidden>
+      <h2>Paramètres</h2>
+      <label for="theme">Thème</label>
+      <select id="theme">
+        <option value="light">Clair</option><option value="dark">Sombre</option><option value="night">Dark</option>
+        <option value="wood">Bois</option><option value="space">Purple Space</option>
+      </select>
+      <label for="hud">Taille du HUD à l’écran <output id="hud-size">100 %</output></label>
+      <input id="hud" type="range" min="70" max="140" value="100">
+      <p class="secondary-copy">Pour ajouter un raccourci global, ouvre Modifier à côté d’un clip rapide.</p>
+    </section>
+    <section id="admin-panel" class="card page-panel" hidden>
+      <div class="compose-heading"><h2>Administration du salon</h2><button id="admin-refresh" class="quiet" type="button">Actualiser</button></div>
+      <label id="restrict-label"><input id="restrict-room" type="checkbox"> Exiger l’approbation des nouveaux membres</label>
+      <label for="admin-reason">Motif de la prochaine action (facultatif)</label>
+      <input id="admin-reason" maxlength="140">
+      <ul id="admin-members" class="admin-list"></ul>
+      <h3>Journal des actions</h3>
+      <ol id="admin-logs" class="admin-list"></ol>
+    </section>
+    <dialog id="clip-dialog">
+      <form id="clip-edit">
+        <h2>Modifier le clip</h2>
+        <label for="clip-label">Nom</label><input id="clip-label" maxlength="80">
+        <label for="clip-folder">Dossier</label><input id="clip-folder" maxlength="50">
+        <label for="clip-shortcut">Raccourci global</label><input id="clip-shortcut" placeholder="Ctrl+Shift+K" maxlength="35">
+        <small>Ctrl+Maj ou Alt+Maj, puis une lettre ou un chiffre.</small>
+        <div class="row"><button id="clip-cancel" class="quiet" type="button">Annuler</button><button type="submit" class="primary">Enregistrer</button></div>
+        <p id="clip-error" role="status"></p>
+      </form>
+    </dialog>
     <p id="notice" role="status" aria-live="polite"></p>
     <button id="open-tiktok" class="secondary" hidden>Ouvrir sur TikTok</button>
   </main>

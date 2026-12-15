@@ -8,8 +8,9 @@ body { margin: 0; overflow: hidden; background: transparent; font-family: "Segoe
 .ml, .mc, .mr { align-items: center !important; }
 .tl, .ml, .bl { justify-content: flex-start !important; }
 .tc, .mc, .bc { justify-content: center !important; }
+.free .show { position: absolute; left: var(--x); top: var(--y); transform: translate(calc(-1 * var(--x)), calc(-1 * var(--y))); }
 .show {
-  --unit: min(1cqw, calc(1.7cqw / var(--aspect, 1)));
+  --unit: calc(min(1cqw, calc(1.7cqw / var(--aspect, 1))) * var(--hud, 1));
   position: relative; min-width: 0; width: var(--width); overflow: hidden;
   border-radius: 12px; container-type: inline-size;
 }

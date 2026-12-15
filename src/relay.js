@@ -11,6 +11,7 @@ const { openMediaLink, mediaUrl } = require('./media-link')
 const { resolveTikTok } = require('./tiktok')
 const { compareVersions } = require('./updates')
 const { inspectMedia } = require('./video-render')
+const { memberId, createRoomAccess } = require('./room-access')
 
 const newKey = () => randomBytes(24).toString('base64url')
 const allowed = (request, key) => {
@@ -37,7 +38,8 @@ function readBody(request, limit) {
   })
 }
 
-async function startRelay({ key = newKey(), webhook = newKey(), port = 0, publicRoom = false, minimumVersion = () => null } = {}) {
+async function startRelay({ key = newKey(), webhook = newKey(), port = 0, publicRoom = false, minimumVersion = () => null, moderation } = {}) {
+  const access = moderation && await createRoomAccess(moderation)
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'potes-media-'))
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 })
   const shutdown = new AbortController()
@@ -48,15 +50,22 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
   let bytes = 0
   let closed = false
   const outgoing = []
+  const authors = new WeakMap()
+  let ownerMember
+
+  function authorize(id, send = false) {
+    access?.check(id, { send, owner: !!id && id === ownerMember })
+  }
 
   function send(socket, value) {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value))
   }
 
   function eventFor(socket, event) {
-    const adjusted = !socket.supportsVideoDuration && event.seconds > MAX_DISPLAY_SECONDS
+    let adjusted = !socket.supportsVideoDuration && event.seconds > MAX_DISPLAY_SECONDS
       ? { ...event, seconds: MAX_DISPLAY_SECONDS, endsAt: event.startAt + MAX_DISPLAY_SECONDS * 1000 }
       : event
+    if (socket.member && authors.get(event) === socket.member) adjusted = { ...adjusted, own: true }
     if (socket.supportsProfile || !adjusted.senderName) return adjusted
     const { senderName, senderAvatar, ...legacyEvent } = adjusted
     return legacyEvent
@@ -86,7 +95,7 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
     }
   }
 
-  function reserve(input, type, size, scope) {
+  function reserve(input, type, size, scope, member) {
     if (closed) throw issue(503, 'Le salon est fermé.')
     if (!Object.hasOwn(FORMATS, type)) throw issue(415, 'Format de média non reconnu.')
     if (!Number.isSafeInteger(size) || size < 1 || size > roomLimit) {
@@ -98,7 +107,7 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
     }
     const id = randomUUID()
     const file = {
-      id, path: path.join(directory, id), type, scope, options: input || {},
+      id, path: path.join(directory, id), type, scope, member, options: input || {},
       size, reserved: size, offset: 0, until: Date.now() + 10 * 60_000
     }
     clips.set(id, file)
@@ -137,12 +146,12 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
       if (!details?.hasVideo || !details.duration) throw issue(415, 'Impossible de déterminer la durée de cette vidéo.')
       file.duration = details.duration
     }
-    return publish(file.options, file)
+    return publish(file.options, file, undefined, file.member)
   }
 
-  async function publishStream(input, type, source, size, limit = MAX_FILE) {
+  async function publishStream(input, type, source, size, limit = MAX_FILE, member) {
     if (size !== undefined && size > limit) throw issue(413, 'Fichier trop volumineux pour cet envoi.')
-    const file = reserve(input, type, size ?? limit)
+    const file = reserve(input, type, size ?? limit, undefined, member)
     file.busy = true
     try {
       file.offset = await append(file, source, file.size)
@@ -163,13 +172,13 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
       const tiktok = await resolveTikTok(url, shutdown.signal)
       let result
       if (tiktok) {
-        result = publish(input, undefined, tiktok)
+        result = publish(input, undefined, tiktok, link.member)
       } else {
         const source = await openMediaLink(url, { signal: shutdown.signal })
         response = source.response
-        result = await publishStream(input, source.type, response, source.size, roomLimit)
+        result = await publishStream(input, source.type, response, source.size, roomLimit, link.member)
       }
-      link.result = { id: result.id, startAt: result.startAt }
+      link.result = { id: result.id, startAt: result.startAt, endsAt: result.endsAt }
     } catch (error) {
       link.error = error.status ? error.message : 'Le site n’a pas fourni le média. Vérifie que le lien est accessible.'
     } finally {
@@ -178,22 +187,22 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
     }
   }
 
-  function startLink(input, scope) {
+  function startLink(input, scope, member) {
     const url = mediaUrl(input?.url).href
     prune(Date.now())
     if (links.size >= 24 || [...links.values()].filter(link => !link.result && !link.error).length >= 3) {
       throw issue(429, 'Trop de liens sont en cours de récupération.')
     }
     const id = randomUUID()
-    const link = { scope, until: Infinity }
+    const link = { scope, member, until: Infinity }
     links.set(id, link)
     void completeLink(link, input.options || {}, url)
     return { id }
   }
 
-  function linkStatus(id, scope) {
+  function linkStatus(id, scope, member) {
     const link = links.get(id)
-    if (!link || link.scope !== scope || link.until <= Date.now()) throw issue(404, 'Le transfert a expiré.')
+    if (!link || link.member !== member || link.scope !== scope || link.until <= Date.now()) throw issue(404, 'Le transfert a expiré.')
     if (link.error) throw issue(422, link.error)
     return link.result || { pending: true }
   }
@@ -211,8 +220,9 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
     if (++usage.count > 8) throw issue(429, 'Attends un peu avant de renvoyer dans le salon public.')
   }
 
-  function publish(input, file, tiktok) {
+  function publish(input, file, tiktok, member) {
     if (closed) throw issue(503, 'Le salon est fermé.')
+    if (member) authorize(member, true)
     const options = normalize(input)
     if (file?.duration) options.seconds = videoSeconds(input.seconds, file.duration)
     if (tiktok) {
@@ -241,6 +251,7 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
       file.until = event.endsAt + 30_000
     }
     outgoing.push(event)
+    authors.set(event, member)
     for (const socket of sockets.clients) send(socket, { event: eventFor(socket, event) })
     return event
   }
@@ -266,14 +277,14 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
     else pipeline(createReadStream(file.path, { start, end }), response).catch(() => {})
   }
 
-  async function upload(request, url, scope, id) {
+  async function upload(request, url, scope, id, member) {
     if (!id && request.method === 'POST') {
       const { options, type, size } = JSON.parse((await readBody(request, 8192)).toString())
-      const file = reserve(options || {}, type, size, scope)
+      const file = reserve(options || {}, type, size, scope, member)
       return { id: file.id, offset: file.offset }
     }
     const file = clips.get(id)
-    if (!file || file.scope !== scope || file.removing || file.until < Date.now()) {
+    if (!file || file.member !== member || file.scope !== scope || file.removing || file.until < Date.now()) {
       throw issue(404, 'Le transfert a expiré.')
     }
     if (file.busy) throw issue(409, 'Une partie du fichier est déjà en cours de transfert.')
@@ -315,6 +326,47 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
       'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
     }).end(JSON.stringify(data))
     if (request.method === 'GET' && url.pathname === '/health') return json(200, { ok: true })
+    const member = memberId(request.headers['x-live-chat-device'])
+    if (url.pathname === '/admin' && access) {
+      if (!allowed(request, key)) return json(401, { error: 'Code du salon invalide.' })
+      const proof = request.headers['x-live-chat-owner']
+      const rights = access.role(member, proof)
+      if (!member || !rights) return json(403, { error: 'Accès admin requis.' })
+      if (rights === 'owner') ownerMember = member
+      try {
+        if (request.method === 'POST') {
+          const input = JSON.parse((await readBody(request, 4096)).toString())
+          if (input?.target === ownerMember) throw issue(403, 'Le propriétaire est protégé.')
+          const { action, target } = await access.change(member, proof, input)
+          for (const client of sockets.clients) {
+            if (client.member === target && (action === 'ban' || action === 'kick')) {
+              client.close(action === 'ban' ? 4003 : 4008, action === 'ban' ? 'Accès banni' : 'Expulsé du salon')
+              continue
+            }
+            if (action === 'restrict') {
+              try { authorize(client.member) } catch { client.close(4003, 'Accès sur approbation'); continue }
+            }
+            sendAccess(client)
+          }
+        } else if (request.method !== 'GET') return json(405, { error: 'Méthode non autorisée.' })
+        const online = new Set([...sockets.clients].filter(client => client.readyState === WebSocket.OPEN).map(client => client.member))
+        return json(200, { ...access.snapshot(online), rights, self: member, owner: ownerMember })
+      } catch (error) {
+        return json(error.status || 400, { error: error.status ? error.message : 'Action admin non enregistrée.' })
+      }
+    }
+    const stopId = /^\/broadcast\/shows\/([a-f0-9-]{36})$/.exec(url.pathname)?.[1]
+    if (stopId && request.method === 'DELETE') {
+      if (!allowed(request, key)) return json(401, { error: 'Code du salon invalide.' })
+      const index = outgoing.findIndex(event => event.id === stopId)
+      if (index < 0) return json(200, { id: stopId })
+      if (!member || authors.get(outgoing[index]) !== member) return json(403, { error: 'Seul l’expéditeur peut arrêter cet envoi.' })
+      outgoing.splice(index, 1)
+      const file = clips.get(stopId)
+      if (file) file.until = Date.now()
+      for (const client of sockets.clients) send(client, { stopped: stopId })
+      return json(200, { id: stopId })
+    }
     const match = /^\/media\/([a-f0-9-]{36})$/.exec(url.pathname)
     if (match && ['GET', 'HEAD'].includes(request.method)) {
       const file = clips.get(match[1])
@@ -327,25 +379,27 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
     const [, scope, action, id] = endpoint
     const secret = scope === 'broadcast' ? key : webhook
     if (!allowed(request, secret)) return json(401, { error: 'Code du salon invalide.' })
+    const sender = scope === 'broadcast' ? member : null
     try {
+      if (scope === 'broadcast') authorize(sender, true)
       if (publicRoom && request.method === 'POST' && !id) limitPublicSends(request)
-      if (action === 'uploads') return json(request.method === 'POST' ? 201 : 200, await upload(request, url, scope, id))
+      if (action === 'uploads') return json(request.method === 'POST' ? 201 : 200, await upload(request, url, scope, id, sender))
       if (action === 'links') {
-        if (id && request.method === 'GET') return json(200, linkStatus(id, scope))
+        if (id && request.method === 'GET') return json(200, linkStatus(id, scope, sender))
         if (!id && request.method === 'POST') {
-          return json(202, startLink(JSON.parse((await readBody(request, 8192)).toString()), scope))
+          return json(202, startLink(JSON.parse((await readBody(request, 8192)).toString()), scope, sender))
         }
         return json(405, { error: 'Méthode non autorisée.' })
       }
       if (request.method !== 'POST') return json(405, { error: 'Méthode non autorisée.' })
       const type = (request.headers['content-type'] || '').split(';')[0]
       const result = type === 'application/json'
-        ? publish(JSON.parse((await readBody(request, 8192)).toString('utf8')) || {})
+        ? publish(JSON.parse((await readBody(request, 8192)).toString('utf8')) || {}, undefined, undefined, sender)
         : await publishStream({
           ...Object.fromEntries(url.searchParams), senderAvatar: request.headers['x-live-chat-avatar']
         }, type, request,
-          request.headers['content-length'] === undefined ? undefined : Number(request.headers['content-length']), DIRECT_LIMIT)
-      return json(201, { id: result.id, startAt: result.startAt })
+          request.headers['content-length'] === undefined ? undefined : Number(request.headers['content-length']), DIRECT_LIMIT, sender)
+      return json(201, { id: result.id, startAt: result.startAt, endsAt: result.endsAt })
     } catch (error) {
       if (error.code === 'ENOSPC') return json(507, { error: 'Le PC hôte n’a plus assez de place sur son disque.' })
       return json(error.status || 400, { error: error.status ? error.message : 'Envoi invalide.' })
@@ -362,6 +416,10 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
     return !!minimum && !(compareVersions(version, minimum) >= 0)
   }
 
+  function sendAccess(client) {
+    if (access) send(client, { permission: { admin: !!access.role(client.member), muted: access.muted(client.member) } })
+  }
+
   server.on('upgrade', (request, socket, head) => {
     if (request.url !== '/events' || !allowed(request, key) || sockets.clients.size >= 24) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
@@ -373,7 +431,16 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
       socket.end('HTTP/1.1 426 Upgrade Required\r\nX-Live-Chat-Minimum-Version: ' + minimum + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
       return
     }
+    const member = memberId(request.headers['x-live-chat-device'])
+    const name = normalize({ senderName: Buffer.from((request.headers['x-live-chat-name'] || '').slice(0, 144), 'base64url').toString() }).senderName
+    access?.observe(member, name)
+    try { authorize(member) } catch {
+      socket.end('HTTP/1.1 403 Forbidden\r\nX-Live-Chat-Restricted: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+      return
+    }
     sockets.handleUpgrade(request, socket, head, client => {
+      client.member = member
+      client.memberName = name
       client.version = version
       client.supportsProfile = compareVersions(version, '1.4.3') >= 0
       client.supportsVideoDuration = compareVersions(version, '1.6.2') >= 0
@@ -388,10 +455,12 @@ async function startRelay({ key = newKey(), webhook = newKey(), port = 0, public
         const name = normalize({ senderName: update.name }).senderName
         if (name === client.memberName) return
         client.memberName = name
+        access?.observe(member, name)
         roster()
       })
       prune(Date.now())
-      send(client, { now: Date.now(), pending: outgoing.map(event => eventFor(client, event)) })
+      send(client, { now: Date.now(), controls: true, pending: outgoing.map(event => eventFor(client, event)) })
+      sendAccess(client)
       roster()
     })
   })

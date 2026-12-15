@@ -31,7 +31,7 @@ function createQuickMedia(userData) {
     const items = await Promise.all(entries.filter(entry => entry.isDirectory() && isId(entry.name))
       .map(entry => get(entry.name).catch(() => null)))
     return items.filter(Boolean).sort((a, b) => a.created - b.created || a.name.localeCompare(b.name))
-      .map(({ id, name, kind, duration }) => ({ id, name, kind, duration }))
+      .map(({ id, name, kind, duration, label, folder, shortcut }) => ({ id, name, kind, duration, label, folder, shortcut }))
   }
 
   async function edit(action) {
@@ -89,7 +89,22 @@ function createQuickMedia(userData) {
     try { return await action(await get(id)) } finally { active.delete(id) }
   }
 
-  return { list, importFiles, remove, withSource }
+  function update(id, input) {
+    return edit(async () => {
+      const { file, id: _id, ...data } = await get(id)
+      const clean = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : ''
+      const label = clean(input?.label, 80)
+      const folder = clean(input?.folder, 50)
+      const shortcut = clean(input?.shortcut, 35)
+      const target = path.join(path.dirname(file), 'info.json')
+      const temporary = target + '.tmp'
+      await fs.writeFile(temporary, JSON.stringify({ ...data, label, folder, shortcut }))
+      await fs.rename(temporary, target)
+      return list()
+    })
+  }
+
+  return { list, importFiles, remove, withSource, update }
 }
 
 module.exports = { createQuickMedia }

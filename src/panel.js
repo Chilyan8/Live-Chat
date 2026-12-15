@@ -7,18 +7,23 @@ let attached = false
 let draftAvatar = ''
 let videoMaximum
 let attachmentDuration
-let linkProbe
-let linkVideo
 let durationMode = 'standard'
 let standardSeconds = '7'
 let quickEditing = false
 let rosterPinned = false
-const tiktokOrigin = 'https://www.tiktok.com'
+let page = 'chat'
+let quickItems = []
+let editingClip
+let freePlacement
+const anchors = { t: 0, m: 50, b: 100, l: 0, c: 50, r: 100 }
 
 const fileHint = () => 'Image, GIF, vidéo ou son · ' + (state.publicMode ? '100 Mo max.' : '2 Go max.')
 
 function showUpdate(update) {
-  $('chat-panel').hidden = !!update
+  $('chat-panel').hidden = !!update || page !== 'chat'
+  $('settings-panel').hidden = !!update || page !== 'settings'
+  $('admin-panel').hidden = !!update || page !== 'admin'
+  $('pages').hidden = !!update
   $('connection-tools').hidden = !!update
   $('update-panel').hidden = !update
   if (!update) return
@@ -41,7 +46,20 @@ function notice(text, error = false) {
 
 function refresh(next = state) {
   state = next
+  if (page === 'admin' && !state.admin) page = 'chat'
   showUpdate(state.update)
+  $('open-admin').hidden = !state.admin
+  for (const id of ['chat', 'settings', 'admin']) $('open-' + id).setAttribute('aria-pressed', id === page)
+  const preferences = state.settings || {}
+  document.documentElement.dataset.theme = preferences.theme || 'dark'
+  $('theme').value = preferences.theme || 'dark'
+  $('hud').value = preferences.hud || 100
+  $('hud-size').value = $('hud').value + ' %'
+  $('hide-own').checked = !!preferences.hideOwn
+  $('game-mode').checked = !!preferences.game
+  $('silent-send').checked = !!preferences.silentSend
+  $('stop-show').hidden = !state.lastShow
+  $('stop-show').disabled = !state.connected
   const connection = $('connection')
   connection.dataset.online = state.connected
   const online = state.count ? state.count + (state.count === 1 ? ' PC connecté' : ' PC connectés') : 'Connecté'
@@ -63,13 +81,13 @@ function refresh(next = state) {
   $('leave').hidden = !state.origin && !state.publicMode
   if (!attached) $('file-name').textContent = fileHint()
   $('discord-stop').hidden = !state.discord
-  $('mute').textContent = state.muted ? 'Rétablir le son' : 'Couper le son'
+  $('mute').textContent = state.muted ? 'Rétablir le son chez moi' : 'Tout couper chez moi'
   $('pause').textContent = state.paused ? 'Reprendre' : 'Mettre en pause'
   $('mute').setAttribute('aria-pressed', !!state.muted)
   $('pause').setAttribute('aria-pressed', !!state.paused)
-  $('send').disabled = !state.connected || sending
-  $('file').disabled = sending || !!$('media-link').value.trim()
-  $('media-link').disabled = sending || attached
+  $('send').disabled = !state.connected || state.sendBlocked || sending
+  $('send').title = state.sendBlocked ? 'Envois bloqués par un admin' : ''
+  $('file').disabled = sending
   $('caption-text').readOnly = $('seconds').readOnly = sending
   for (const id of ['remove', 'soundtrack-add', 'soundtrack-remove']) $(id).disabled = sending
   refreshRoster()
@@ -128,18 +146,29 @@ $('roster').onkeydown = event => {
   }
 }
 
-function showQuickItems(items) {
-  $('quick-empty').hidden = items.length > 0
-  $('quick-list').replaceChildren(...items.map(item => {
+function showQuickItems(items = quickItems) {
+  quickItems = items
+  const folder = $('quick-folder')
+  const previous = folder.value
+  folder.replaceChildren(new Option('Tous les dossiers', ''))
+  for (const name of [...new Set(items.map(item => item.folder).filter(Boolean))].sort()) folder.add(new Option(name, name))
+  if ([...folder.options].some(option => option.value === previous)) folder.value = previous
+  const query = $('quick-search').value.trim().toLocaleLowerCase()
+  const visible = items.filter(item => (!folder.value || item.folder === folder.value) &&
+    (item.label || item.name).toLocaleLowerCase().includes(query))
+  $('quick-empty').hidden = visible.length > 0
+  $('quick-empty').textContent = items.length ? 'Aucun clip trouvé.' : 'Importe des vidéos ou des sons pour préparer des envois.'
+  $('quick-list').replaceChildren(...visible.map(item => {
     const row = document.createElement('li')
     const select = document.createElement('button')
     select.type = 'button'
     select.className = 'quiet quick-select'
-    select.title = 'Préparer ' + item.name
+    const title = item.label || item.name
+    select.title = 'Préparer ' + title
     const name = document.createElement('span')
-    name.textContent = item.name
+    name.textContent = title
     const kind = document.createElement('small')
-    kind.textContent = item.kind === 'video' ? 'Vidéo · Préparer' : 'Son · Préparer'
+    kind.textContent = item.shortcut || (item.kind === 'video' ? 'Vidéo' : 'Son')
     select.append(name, kind)
     select.onclick = async () => {
       if (sending || quickEditing) return
@@ -158,7 +187,7 @@ function showQuickItems(items) {
     remove.type = 'button'
     remove.className = 'quiet'
     remove.textContent = '×'
-    remove.setAttribute('aria-label', 'Retirer ' + item.name)
+    remove.setAttribute('aria-label', 'Retirer ' + title)
     remove.onclick = async () => {
       if (quickEditing || sending) return
       quickEditing = true
@@ -168,11 +197,114 @@ function showQuickItems(items) {
       if (result?.value) showQuickItems(result.value)
       else refresh()
     }
-    row.append(select, remove)
+    const edit = document.createElement('button')
+    edit.type = 'button'
+    edit.className = 'quiet'
+    edit.textContent = 'Modifier'
+    edit.setAttribute('aria-label', 'Modifier ' + title)
+    edit.onclick = () => {
+      editingClip = item.id
+      $('clip-label').value = item.label || item.name
+      $('clip-folder').value = item.folder || ''
+      $('clip-shortcut').value = item.shortcut || ''
+      $('clip-error').textContent = ''
+      $('clip-dialog').showModal()
+    }
+    row.append(select, edit, remove)
     return row
   }))
   refresh()
 }
+
+$('quick-search').oninput = () => showQuickItems()
+$('quick-folder').onchange = () => showQuickItems()
+$('clip-cancel').onclick = () => $('clip-dialog').close()
+$('clip-edit').onsubmit = async event => {
+  event.preventDefault()
+  if (quickEditing) return
+  quickEditing = true
+  try {
+    const result = await window.desktop.call('quick-edit', editingClip, {
+      label: $('clip-label').value, folder: $('clip-folder').value,
+      shortcut: $('clip-shortcut').value.replace(/MAJ/gi, 'Shift').replace(/\s/g, '')
+    })
+    if (result.error) {
+      $('clip-error').textContent = result.error
+      return
+    }
+    $('clip-dialog').close()
+    showQuickItems(result.value)
+  } catch { $('clip-error').textContent = 'Impossible d’enregistrer le clip.' }
+  finally {
+    quickEditing = false
+    refresh()
+  }
+}
+
+for (const id of ['chat', 'settings', 'admin']) $('open-' + id).onclick = async () => {
+  page = id
+  refresh()
+  if (id === 'admin') await loadAdmin()
+}
+
+for (const [id, key] of [['theme', 'theme'], ['hud', 'hud'], ['game-mode', 'game'], ['hide-own', 'hideOwn'], ['silent-send', 'silentSend']]) {
+  $(id).onchange = () => call('save-settings', { [key]: $(id).type === 'checkbox' ? $(id).checked : $(id).value })
+}
+$('hud').oninput = () => { $('hud-size').value = $('hud').value + ' %' }
+$('stop-show').onclick = async () => {
+  if (await call('stop-show')) notice('Live-Chat arrêté.')
+}
+
+const adminLabels = {
+  ban: 'Bannir', unban: 'Débannir', kick: 'Expulser', mute: 'Bloquer les envois', unmute: 'Autoriser les envois',
+  approve: 'Approuver', grant: 'Nommer admin', revoke: 'Retirer le rôle admin', restrict: 'Modifier les conditions d’accès'
+}
+let adminBusy = false
+async function loadAdmin(action) {
+  if (adminBusy || !state.admin) return
+  adminBusy = true
+  try {
+    const result = await call('admin', action)
+    if (!result?.value || !state.admin) return
+    const { members, logs, rights, restricted, self, owner } = result.value
+    $('restrict-label').hidden = rights !== 'owner'
+    $('restrict-room').checked = restricted
+    $('admin-members').replaceChildren(...members.map(member => {
+      const row = document.createElement('li')
+      const label = document.createElement('strong')
+      label.textContent = member.name + (member.id === self ? ' · Toi' : '') +
+        (member.banned ? ' · Banni' : member.online ? ' · En ligne' : ' · Hors ligne') +
+        (member.admin ? ' · Admin' : '') + (member.muted ? ' · Envois bloqués' : '')
+      row.append(label)
+      if (member.id === self || member.id === owner || (member.admin && rights !== 'owner')) return row
+      const buttons = document.createElement('div')
+      buttons.className = 'row'
+      const actions = [member.banned ? 'unban' : 'ban', member.muted ? 'unmute' : 'mute']
+      if (member.online) actions.push('kick')
+      if (restricted && !member.approved) actions.push('approve')
+      if (rights === 'owner') actions.push(member.admin ? 'revoke' : 'grant')
+      for (const name of actions) {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.className = 'quiet'
+        button.textContent = adminLabels[name]
+        button.onclick = () => loadAdmin({ action: name, target: member.id, reason: $('admin-reason').value })
+        buttons.append(button)
+      }
+      row.append(buttons)
+      return row
+    }))
+    $('admin-logs').replaceChildren(...logs.map(log => {
+      const row = document.createElement('li')
+      const date = new Date(log.at).toLocaleString('fr-FR')
+      row.textContent = [date, log.actor, adminLabels[log.action], log.target, log.reason].filter(Boolean).join(' · ')
+      return row
+    }))
+    if (action) $('admin-reason').value = ''
+  } finally { adminBusy = false }
+}
+$('admin-refresh').onclick = () => loadAdmin()
+$('restrict-room').onchange = () => loadAdmin({ action: 'restrict', enabled: $('restrict-room').checked })
 
 $('quick-import').onclick = async () => {
   if (quickEditing || sending) return
@@ -288,114 +420,41 @@ function showSoundtrack(name) {
   $('soundtrack-remove').hidden = !name
 }
 
-function currentLink() {
-  const text = $('caption-text').value.trim()
-  return $('media-link').value.trim() || (/^https:\/\/\S+$/i.test(text) ? text : '')
-}
-
-function playerDuration(id, signal) {
-  return new Promise(resolve => {
-    if (signal.aborted) return resolve(null)
-    const frame = document.createElement('iframe')
-    frame.className = 'duration-probe'
-    frame.tabIndex = -1
-    frame.setAttribute('aria-hidden', 'true')
-    frame.sandbox = 'allow-scripts allow-same-origin'
-    frame.allow = 'autoplay'
-    const time = setTimeout(() => finish(null), 8000)
-    function finish(duration) {
-      clearTimeout(time)
-      signal.removeEventListener('abort', abort)
-      window.removeEventListener('message', onMessage)
-      frame.remove()
-      resolve(duration)
-    }
-    const abort = () => finish(null)
-    function onMessage(message) {
-      if (message.origin !== tiktokOrigin || message.source !== frame.contentWindow || message.data?.['x-tiktok-player'] !== true) return
-      if (message.data.type === 'onPlayerReady') {
-        frame.contentWindow.postMessage({ type: 'mute', 'x-tiktok-player': true }, tiktokOrigin)
-        frame.contentWindow.postMessage({ type: 'play', 'x-tiktok-player': true }, tiktokOrigin)
-      }
-      const duration = message.data.value?.duration
-      if (message.data.type === 'onCurrentTime' && Number.isFinite(duration) && duration > 0) finish(duration)
-      else if (message.data.type === 'onPlayerError') finish(null)
-    }
-    signal.addEventListener('abort', abort, { once: true })
-    window.addEventListener('message', onMessage)
-    frame.src = tiktokOrigin + '/player/v1/' + id + '?controls=0&loop=0&rel=0&force_muted=1'
-    document.body.append(frame)
-  })
-}
-
-function updateLinkProbe() {
-  const link = attached ? '' : currentLink()
-  if (link === linkProbe?.link) return
-  linkProbe?.controller.abort()
-  linkVideo = null
-  linkProbe = null
-  const url = URL.canParse(link) && new URL(link)
-  if (url && url.protocol === 'https:' && ['www.tiktok.com', 'tiktok.com', 'm.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com'].includes(url.hostname)) {
-    const controller = new AbortController()
-    linkProbe = {
-      link, controller,
-      done: (async () => {
-        await new Promise(resolve => setTimeout(resolve, 320))
-        if (controller.signal.aborted) return
-        const request = window.desktop.call('probe-tiktok', link).catch(() => null)
-        const result = await request
-        const id = result?.value?.id
-        if (!/^\d{16,22}$/.test(id)) return
-        const duration = await playerDuration(id, controller.signal)
-        if (!duration || controller.signal.aborted) return
-        linkVideo = { id, seconds: Math.max(.001, Math.floor(duration * 1000 + 1e-7) / 1000) }
-        updateDuration()
-      })()
-    }
-  }
-}
-
 function updateDuration(resetVideo = false) {
   const field = $('seconds')
   const hint = $('seconds-hint')
-  const hasLink = currentLink()
-  videoMaximum = attachmentDuration || linkVideo?.seconds
-  const newMode = videoMaximum ? 'video' : !attached && hasLink ? 'link' : 'standard'
-  if (durationMode === 'standard' && newMode !== 'standard') standardSeconds = field.value || '7'
-  if (newMode !== durationMode || newMode === 'video' && (resetVideo || +field.max !== videoMaximum)) {
-    const shortened = durationMode === 'link' && linkVideo && field.valueAsNumber > 0
-    field.value = newMode === 'video'
-      ? shortened ? Math.min(field.valueAsNumber, videoMaximum) : videoMaximum
-      : newMode === 'link' ? '' : standardSeconds
+  videoMaximum = attachmentDuration
+  const newMode = videoMaximum ? 'video' : 'standard'
+  if (durationMode === 'standard' && newMode === 'video') standardSeconds = field.value || '7'
+  if (newMode !== durationMode || newMode === 'video' && resetVideo) {
+    field.value = newMode === 'video' ? videoMaximum : standardSeconds
   }
   durationMode = newMode
-  field.min = newMode === 'standard' ? '1' : '0.001'
-  field.step = newMode === 'standard' ? '1' : 'any'
-  field.max = newMode === 'video' ? videoMaximum : newMode === 'link' ? '' : '45'
-  field.required = newMode !== 'link'
-  field.placeholder = newMode === 'link' ? 'Auto' : ''
-  hint.hidden = newMode === 'standard'
-  hint.textContent = newMode === 'video'
+  field.min = videoMaximum ? '0.001' : '1'
+  field.step = videoMaximum ? 'any' : '1'
+  field.max = videoMaximum || 45
+  hint.hidden = !videoMaximum
+  hint.textContent = videoMaximum
     ? 'Durée de la vidéo : ' + new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 3 }).format(videoMaximum) + ' s'
-    : 'Vide = durée de la vidéo si disponible.'
+    : ''
 }
 
 function showAttachment(item) {
   attached = !!item
+  $('virtual-media').hidden = true
+  $('virtual-media').removeAttribute('src')
   attachmentDuration = item?.seconds
   if (item) {
     const unit = item.size >= 1e9 ? 'gigabyte' : 'megabyte'
     const size = new Intl.NumberFormat('fr-FR', { style: 'unit', unit, maximumFractionDigits: 2 })
       .format(item.size / (unit === 'gigabyte' ? 1e9 : 1e6))
     $('file-name').textContent = item.name + ' · ' + size
-    $('media-link').value = ''
   } else $('file-name').textContent = fileHint()
-  $('media-link').disabled = attached
   $('remove').hidden = !attached
   $('soundtrack').hidden = item?.kind !== 'image'
   showSoundtrack('')
-  updateLinkProbe()
   updateDuration(true)
+  drawPlacement()
   refresh()
 }
 $('file').onclick = () => call('choose-file')
@@ -408,41 +467,77 @@ $('soundtrack-add').onclick = async () => {
 $('soundtrack-remove').onclick = async () => {
   if (await call('remove-soundtrack')) showSoundtrack('')
 }
-$('media-link').oninput = () => {
-  updateLinkProbe()
-  updateDuration()
-  refresh()
-}
 $('seconds').oninput = () => {
   if (videoMaximum && $('seconds').valueAsNumber > videoMaximum) $('seconds').value = videoMaximum
 }
 $('caption-text').oninput = () => {
   $('length').textContent = $('caption-text').value.length + ' / 240'
-  updateLinkProbe()
-  updateDuration()
+  drawPlacement()
 }
 for (const name of ['size', 'volume']) {
-  $(name).oninput = () => { $(name + '-label').textContent = $(name).value + ' %' }
+  $(name).oninput = () => {
+    $(name + '-label').textContent = $(name).value + ' %'
+    if (name === 'size') drawPlacement()
+  }
+}
+function drawPlacement() {
+  const clip = $('virtual-clip')
+  const point = freePlacement || { x: anchors[position[1]], y: anchors[position[0]] }
+  clip.style.setProperty('--x', point.x + '%')
+  clip.style.setProperty('--y', point.y + '%')
+  clip.style.setProperty('--size', $('size').value + '%')
+  $('virtual-label').textContent = $('virtual-media').hidden ? $('caption-text').value.trim() || 'Aperçu' : ''
+}
+
+function placeAt(x, y) {
+  const limit = value => Math.max(0, Math.min(100, Math.round(value)))
+  freePlacement = { x: limit(x), y: limit(y) }
+  const nearest = value => value < 25 ? 0 : value > 75 ? 2 : 1
+  position = 'tmb'[nearest(freePlacement.y)] + 'lcr'[nearest(freePlacement.x)]
+  for (const option of $('position').children) option.setAttribute('aria-pressed', option.dataset.position === position)
+  drawPlacement()
+}
+
+const preview = $('virtual-clip')
+let previewDrag
+preview.onpointerdown = event => {
+  if (event.button !== 0) return
+  preview.setPointerCapture(event.pointerId)
+  previewDrag = { x: event.clientX, y: event.clientY, point: freePlacement || { x: anchors[position[1]], y: anchors[position[0]] } }
+}
+preview.onpointermove = event => {
+  if (!previewDrag) return
+  const screen = $('virtual-screen')
+  placeAt(
+    previewDrag.point.x + 100 * (event.clientX - previewDrag.x) / Math.max(1, screen.clientWidth - preview.offsetWidth),
+    previewDrag.point.y + 100 * (event.clientY - previewDrag.y) / Math.max(1, screen.clientHeight - preview.offsetHeight)
+  )
+}
+preview.onlostpointercapture = () => { previewDrag = undefined }
+preview.onkeydown = event => {
+  const movement = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, -5], ArrowDown: [0, 5] }[event.key]
+  if (!movement) return
+  event.preventDefault()
+  const point = freePlacement || { x: anchors[position[1]], y: anchors[position[0]] }
+  placeAt(point.x + movement[0], point.y + movement[1])
 }
 $('position').onclick = event => {
   const button = event.target.closest('button')
   if (!button) return
   position = button.dataset.position
+  freePlacement = undefined
   for (const option of $('position').children) option.setAttribute('aria-pressed', option === button)
+  drawPlacement()
 }
 $('compose').onsubmit = async event => {
   event.preventDefault()
   if (sending) return
   sending = true
   refresh()
-  const probe = linkProbe
-  const link = $('media-link').value.trim()
-  notice(!attached && currentLink() ? 'Récupération du média…' : 'Envoi en cours…')
-  await probe?.done
+  notice('Envoi en cours…')
   const result = await call('broadcast', {
-    text: $('caption-text').value, link, position, caption: $('caption').value,
-    seconds: $('seconds').value, size: $('size').value, volume: $('volume').value,
-    tiktokId: linkVideo?.id, tiktokDuration: linkVideo?.seconds
+    text: $('caption-text').value, position, caption: $('caption').value,
+    seconds: $('seconds').value, size: $('size').value, volume: $('volume').value, ...freePlacement
   })
   if (result) notice('Message ajouté à la file du salon.')
   sending = false
@@ -461,6 +556,11 @@ $('discord-stop').onclick = async () => {
 }
 window.desktop.on('room-state', refresh)
 window.desktop.on('attachment', showAttachment)
+window.desktop.on('attachment-thumbnail', data => {
+  $('virtual-media').src = data
+  $('virtual-media').hidden = false
+  drawPlacement()
+})
 window.desktop.on('mix-progress', value => {
   if (sending) notice('Préparation de l’image et du son… ' + value + ' %')
 })
@@ -479,3 +579,4 @@ void call('state').then(async result => {
   const clips = await call('quick-list')
   if (clips?.value) showQuickItems(clips.value)
 })
+drawPlacement()

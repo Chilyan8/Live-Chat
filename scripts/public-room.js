@@ -2,6 +2,7 @@ const { spawn, execFileSync } = require('node:child_process')
 const path = require('node:path')
 const { createInterface } = require('node:readline')
 const { mkdtempSync, rmSync } = require('node:fs')
+const { localToken } = require('../src/room-access')
 const { tmpdir } = require('node:os')
 const { setTimeout: delay } = require('node:timers/promises')
 const { startRelay } = require('../src/relay')
@@ -106,7 +107,14 @@ async function main() {
   }
   console.log('Version du relais · ' + require('../package.json').version)
   await checkVersion()
-  const relay = await startRelay({ publicRoom: true, port: 37121, minimumVersion: () => minimum })
+  const data = path.join(process.env.LOCALAPPDATA || root, 'Live-Chat')
+  const ownerKey = await localToken(path.join(data, 'room-owner.key'))
+  const webhook = await localToken(path.join(data, 'discord-relay.key'))
+  const relay = await startRelay({
+    publicRoom: true, port: 37121, webhook, minimumVersion: () => minimum,
+    moderation: compareVersions(minimum, '1.8.0') >= 0
+      ? { ownerKey, file: path.join(data, 'public-moderation.json') } : undefined
+  })
   const versionTimer = setInterval(checkVersion, 3 * 60_000)
   const temp = mkdtempSync(path.join(tmpdir(), 'live-chat-ssh-'))
   try {

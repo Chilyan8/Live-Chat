@@ -1,7 +1,7 @@
 {
   "name": "live-chat",
   "productName": "Live-Chat",
-  "version": "1.7.4",
+  "version": "1.8.0",
   "description": "Des salons qui affichent les messages et médias de vos amis sur Windows.",
   "main": "src/main.js",
   "private": true,
@@ -9,7 +9,7 @@
     "start": "electron .",
     "room:public": "node scripts/public-room.js",
     "discord:public": "node scripts/discord-public.js",
-    "test": "node --test test/relay.test.js test/updates.test.js test/media-link.test.js",
+    "test": "node --test test/relay.test.js test/updates.test.js test/media-link.test.js test/moderation.test.js",
     "package:win": "node scripts/package-win.mjs"
   },
   "dependencies": {

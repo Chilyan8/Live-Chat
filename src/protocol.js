@@ -73,6 +73,8 @@ function normalize(input) {
     return Math.max(min, Math.min(max, Math.round(parsed)))
   }
   const sender = normalizeProfile({ name: input.senderName, avatar: input.senderAvatar })
+  const x = number(input.x, undefined, 0, 100)
+  const y = number(input.y, undefined, 0, 100)
   return {
     text: typeof input.text === 'string' ? input.text.trim().slice(0, 240) : '',
     position: POSITIONS.includes(input.position) ? input.position : 'br',
@@ -80,6 +82,7 @@ function normalize(input) {
     size: number(input.size, 35, 12, 88),
     seconds: number(input.seconds, 7, 1, MAX_DISPLAY_SECONDS),
     volume: number(input.volume, 60, 0, 100),
+    ...(x !== undefined && y !== undefined && { x, y }),
     ...(sender && { senderName: sender.name, senderAvatar: sender.avatar })
   }
 }

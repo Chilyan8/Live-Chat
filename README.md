@@ -7,9 +7,9 @@ Des salons public et privés pour afficher du texte, des images, des vidéos, de
 1. Sur chaque PC Windows 64 bits, télécharger `Live-Chat-Installation-Windows-x64.zip`, l’extraire puis ouvrir `Installer-Live-Chat.exe`. Après l’installation, lancer **Live-Chat** depuis le menu Démarrer ou le raccourci Bureau. Pour utiliser la version portable, extraire `Live-Chat-Windows-x64.zip` et ouvrir `Live-Chat.exe` dans le dossier `Live-Chat-win32-x64`.
 2. Le **Salon public** se connecte automatiquement au démarrage. Pour discuter entre amis dans un salon privé, cliquer sur **Créer un salon** puis sur **Copier l’invitation**.
 3. Dans un salon privé, chacun colle l’invitation et clique sur **Rejoindre**. Le bouton **Rejoindre le salon public** ramène au salon commun.
-4. Chaque membre peut envoyer un texte, ajouter un fichier ou coller un lien HTTPS direct vers un média. Il peut aussi régler la position, la largeur, la durée, la légende et le volume. Le compteur affiche les PC connectés.
+4. Chaque membre peut envoyer un texte ou ajouter un fichier. La grille et le mini-écran permettent de choisir la position. La durée, la taille et le volume se règlent avant l’envoi. Le compteur affiche les PC connectés.
 
-La croix masque la fenêtre et l’application continue de recevoir. Cliquer sur l’icône **Live-Chat** près de l’horloge pour rouvrir la fenêtre. Pour arrêter réellement l’application, clic droit sur l’icône puis **Quitter Live-Chat**. Les envois s’affichent sur l’écran principal et laissent les clics à la fenêtre située dessous. **Couper le son** et **Mettre en pause** agissent sur votre PC.
+La croix masque la fenêtre et l’application continue de recevoir. Cliquer sur l’icône **Live-Chat** près de l’horloge pour rouvrir la fenêtre. Pour arrêter réellement l’application, clic droit sur l’icône puis **Quitter Live-Chat**. Les envois s’affichent sur l’écran principal et laissent les clics à la fenêtre située dessous. **Tout couper chez moi**, **Masquer mes envois**, **Mettre en pause** et **Mode Jeux** agissent sur votre PC. **Envoyer sans son** règle le volume de l’envoi pour le salon. **Arrêter mon Live-Chat** retire le dernier envoi du relais.
 
 Dans **Mon profil**, choisir un pseudo et, si souhaité, une photo PNG ou JPEG. Cliquer sur **Enregistrer** pour retrouver le profil au prochain démarrage sur ce PC. Le pseudo et l’avatar rond bordé de vert accompagnent les envois de l’application. Sans photo, Live-Chat affiche l’initiale du pseudo. Le bouton **Modifier** permet de changer le profil.
 
@@ -34,9 +34,17 @@ Sur le PC hôte configuré avec la tâche Windows `Live-Chat Public Room`, le re
 
 Limite de 2 Go par fichier en privé et de 100 Mo dans le salon public. Par défaut, une vidéo s’affiche une fois pendant sa durée réelle. Réduis le champ **Durée à l’écran** pour la couper plus tôt. Les textes, images, GIF et sons seuls gardent une durée personnalisable de 1 à 45 secondes. Les fichiers MOV sont convertis en MP4 avant l’envoi pour que tout le salon puisse les lire. Les autres médias envoyés seuls sont transférés tels quels et conservés temporairement sur le disque du PC hôte. Pour envoyer une image ou un GIF avec un son, choisir le visuel puis **Ajouter un son**. Live-Chat prépare une vidéo sur le PC de l’expéditeur pour que les deux se lancent ensemble chez les destinataires.
 
-Le champ **Lien média ou TikTok** accepte les URL HTTPS donnant accès aux formats MP4, M4V, WebM, GIF, PNG, JPEG, WebP et audio du tableau. Pour TikTok, coller directement le lien de partage de la vidéo, y compris les liens raccourcis. Les vidéos TikTok publiques qui autorisent l’intégration s’affichent avec le lecteur TikTok dans la superposition. Le lecteur prend en charge le réglage muet. Si TikTok refuse la lecture intégrée ou la limite temporairement, le bouton **Ouvrir sur TikTok** donne accès à la publication d’origine. [Lecteur intégré TikTok](https://developers.tiktok.com/docs/en/embed-player)
+Les intégrations Discord et webhook peuvent transmettre des URL de médias. Les vidéos TikTok publiques qui autorisent l’intégration s’affichent avec le lecteur TikTok dans la superposition. [Lecteur intégré TikTok](https://developers.tiktok.com/docs/en/embed-player)
 
 L’affichage est mis en file après le transfert. La vitesse d’envoi dépend de la connexion. Pour un jeu en plein écran exclusif, employer son mode fenêtré sans bordure si la superposition n’apparaît pas.
+
+## Administration et réglages
+
+L’hôte voit l’onglet **Administration**. Il peut nommer des admins, expulser, bannir, débannir ou bloquer les envois d’un membre. Les admins disposent du journal, des sanctions et des approbations. Le propriétaire gère aussi les rôles et le mode **Exiger l’approbation des nouveaux membres**. Après une tentative de connexion à un salon sur approbation, le membre apparaît dans l’administration. Une fois approuvé, il peut rejoindre de nouveau.
+
+Les sanctions sont associées à la clé locale de l’installation. Le mode sur approbation permet de contrôler les nouvelles installations. Le relais public active la modération lorsque la 1.8.0 est publiée et que le relais et la passerelle Discord ont été relancés. Le propriétaire du salon public ouvre l’application sur le PC hôte.
+
+Dans **Paramètres**, choisir le thème et la taille du HUD. Dans **Clips rapides**, le bouton **Modifier** règle le nom, le dossier et le raccourci global. Le raccourci charge le clip dans **À envoyer**.
 
 ## Éditeur de montage
 

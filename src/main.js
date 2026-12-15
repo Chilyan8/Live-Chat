@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, clipboard, screen, shell, nativeImage } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, clipboard, screen, shell, nativeImage, globalShortcut } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs/promises')
 const { spawn } = require('node:child_process')
@@ -7,17 +7,18 @@ const { WebSocket } = require('ws')
 const { address, AVATAR_MAX_LENGTH, PUBLIC_ROOM_FILE_LIMIT, normalize, normalizeProfile, POSITIONS, videoSeconds } = require('./protocol')
 const { startRelay } = require('./relay')
 const { connectDiscord } = require('./discord')
-const { sendMedia, sendRequest, sendLink, jsonPost } = require('./send')
+const { sendMedia, sendRequest, jsonPost } = require('./send')
 const { checkForUpdate, compareVersions } = require('./updates')
 const { installUpdate, newestInstallation } = require('./install-update')
-const { mediaUrl } = require('./media-link')
-const { resolveTikTok, validTikTokPost } = require('./tiktok')
+const { validTikTokPost } = require('./tiktok')
 const { findPublicRoom, installMediaHeaders } = require('./public-room')
 const { createTray } = require('./tray')
 const { createEditor, discardRender, localSource, mediaFilters, renderTemporary } = require('./editor-window')
 const { QUICKTIME, LOCAL_FORMATS } = require('./local-formats')
-const { inspectMedia } = require('./video-render')
+const { inspectMedia, mediaThumbnail } = require('./video-render')
 const { createQuickMedia } = require('./quick-media')
+const { localToken } = require('./room-access')
+const { desktopSettings, normalizeSettings } = require('./desktop-settings')
 const tunnelDns = new Resolver({ timeout: 1500, tries: 1 })
 
 let panel, overlay, room, relay, tunnel, publicAddress, closeDiscord, selectedFile
@@ -39,10 +40,17 @@ let profile
 let savingProfile = false
 let sending = false
 let selectedAudio
+let device
+let ownerKey
+let publicOwnerKey
+let settings = normalizeSettings()
+let thumbnailTask
+const shortcuts = new Map()
 
 const fileAt = name => path.join(__dirname, name)
 const profilePath = () => path.join(app.getPath('userData'), 'profile.json')
 const quickMedia = createQuickMedia(() => app.getPath('userData'))
+const preferences = desktopSettings(() => path.join(app.getPath('userData'), 'settings.json'))
 const panelSend = (channel, value) => {
   if (panel && !panel.isDestroyed()) panel.webContents.send(channel, value)
 }
@@ -52,7 +60,8 @@ const overlaySend = (channel, value) => {
 const state = () => ({
   origin: room?.origin || '', connected: !!room?.connected, count: room?.count || 0, members: room?.members,
   hosting: !!relay, publicAddress: publicAddress || '', muted, paused, publicMode, publicUnavailable,
-  discord: !!closeDiscord, update: updateState
+  discord: !!closeDiscord, update: updateState, settings,
+  admin: !!room?.admin, sendBlocked: !!room?.sendBlocked, lastShow: room?.controls ? room.lastShow : undefined
 })
 const reportState = () => panelSend('room-state', state())
 
@@ -69,11 +78,38 @@ function setAttachment(source) {
   selectedAudio = null
   const kind = LOCAL_FORMATS[source?.type]?.[0]
   const attachment = source && {
-    name: source.name || path.basename(source.file), size: source.size, kind,
+    name: source.label || source.name || path.basename(source.file), size: source.size, kind,
     ...(kind === 'video' && source.duration && { seconds: videoSeconds(undefined, source.duration) })
   }
   panelSend('attachment', attachment)
+  thumbnailTask?.abort()
+  thumbnailTask = undefined
+  if (kind === 'image' || kind === 'video') {
+    const task = new AbortController()
+    thumbnailTask = task
+    void mediaThumbnail(source, AbortSignal.any([task.signal, AbortSignal.timeout(6000)])).then(data => {
+      if (!task.signal.aborted && selectedFile === source) panelSend('attachment-thumbnail', data)
+    }).catch(() => {})
+  }
   return attachment
+}
+
+function adminLocation(connection) {
+  if (connection.owner) {
+    return {
+      room: { ...connection, origin: connection.publicRoom ? 'http://127.0.0.1:37121' : connection.origin },
+      headers: { 'X-Live-Chat-Owner': connection.publicRoom ? publicOwnerKey : ownerKey }
+    }
+  }
+  return { room: connection, headers: {} }
+}
+
+function adminRequest(connection, input) {
+  const destination = adminLocation(connection)
+  const options = input ? jsonPost(input) : { method: 'GET' }
+  return sendRequest(destination.room, '/admin', {
+    ...options, headers: { ...options.headers, ...destination.headers }
+  })
 }
 
 const editor = createEditor({
@@ -98,6 +134,7 @@ function disconnect() {
   if (previous) {
     previous.abort.abort()
     clearTimeout(previous.retry)
+    clearTimeout(previous.showTimer)
     previous.socket?.close()
   }
   overlaySend('clear-shows')
@@ -108,18 +145,23 @@ function disconnect() {
 function connect(origin, key, isPublic = false) {
   disconnect()
   publicMode = isPublic
-  const connection = { origin, key, attempts: 0, count: 0, offset: 0, abort: new AbortController() }
+  const connection = {
+    origin, key, device, publicRoom: isPublic, attempts: 0, count: 0, offset: 0, ownShows: new Set(), abort: new AbortController()
+  }
   room = connection
   const events = new URL('/events', origin)
   events.protocol = events.protocol === 'https:' ? 'wss:' : 'ws:'
 
   function display(event) {
     if (paused || !event || !['video', 'audio', 'image', 'text', 'tiktok'].includes(event.kind)) return
+    const own = event.own === true || connection.ownShows.has(event.id)
+    if (settings.hideOwn && own) return
     if (!/^[a-f0-9-]{36}$/.test(event.id) || !POSITIONS.includes(event.position) ||
         !Number.isFinite(event.startAt) || !Number.isFinite(event.endsAt)) return
     if (event.kind === 'tiktok' && !validTikTokPost(event.tiktok?.url, event.tiktok?.id)) return
     overlaySend('show-media', {
       id: event.id, kind: event.kind, ...normalize(event),
+      own,
       fileSize: event.fileSize, publicRoom: isPublic,
       tiktok: event.tiktok,
       startAt: event.startAt - connection.offset, endsAt: event.endsAt - connection.offset,
@@ -127,10 +169,19 @@ function connect(origin, key, isPublic = false) {
     })
   }
 
-  function open() {
+  async function open() {
     if (room !== connection) return
+    if ((isPublic && publicOwnerKey) || (!isPublic && relay?.origin === origin)) {
+      connection.owner = true
+      connection.owner = !!await adminRequest(connection).catch(() => null)
+      if (room !== connection) return
+      connection.admin = connection.owner
+    }
     const socket = new WebSocket(events, {
-      headers: { Authorization: 'Bearer ' + key, 'X-Live-Chat-Version': app.getVersion() },
+      headers: {
+        Authorization: 'Bearer ' + key, 'X-Live-Chat-Version': app.getVersion(),
+        'X-Live-Chat-Device': device, 'X-Live-Chat-Name': Buffer.from(profile?.name || '').toString('base64url')
+      },
       handshakeTimeout: isPublic ? 20000 : 8000, maxPayload: 48 * 1024
     })
     connection.socket = socket
@@ -147,6 +198,10 @@ function connect(origin, key, isPublic = false) {
         }
       }
       refused = [401, 403, 404].includes(response.statusCode)
+      if (response.headers['x-live-chat-restricted'] && room === connection) {
+        disconnect()
+        panelSend('notice', 'Accès refusé. Un admin peut vérifier ton accès au salon.')
+      }
       if (room === connection && refused && !isPublic) panelSend('notice', 'Accès refusé. Vérifie l’invitation.')
       request.destroy()
       socket.terminate()
@@ -173,7 +228,20 @@ function connect(origin, key, isPublic = false) {
       let message
       try { message = JSON.parse(raw.toString()) } catch { return }
       if (!message || typeof message !== 'object') return
+      if (message.controls === true) connection.controls = true
       if (Number.isFinite(message.now)) connection.offset = message.now - Date.now()
+      if (message.permission) {
+        connection.admin = connection.owner || message.permission.admin === true
+        connection.sendBlocked = message.permission.muted === true
+        reportState()
+      }
+      if (typeof message.stopped === 'string') {
+        overlaySend('stop-show', message.stopped)
+        if (connection.lastShow === message.stopped) {
+          connection.lastShow = undefined
+          reportState()
+        }
+      }
       if (Number.isInteger(message.count) && message.count >= 0) {
         connection.count = message.count
         connection.members = Array.isArray(message.members)
@@ -185,9 +253,14 @@ function connect(origin, key, isPublic = false) {
       if (message.event) display(message.event)
     })
     socket.on('error', () => {})
-    socket.on('close', () => {
+    socket.on('close', (code, reason) => {
       clearTimeout(watchdog)
       if (room !== connection) return
+      if ([4003, 4008].includes(code)) {
+        disconnect()
+        panelSend('notice', reason.toString() || 'Accès au salon interrompu.')
+        return
+      }
       if (isPublic) publicUnavailable = true
       connection.connected = false
       connection.count = 0
@@ -295,7 +368,9 @@ async function host() {
   hosting = true
   try {
     if (!relay) {
-      relay = await startRelay()
+      relay = await startRelay({ moderation: {
+        ownerKey, file: path.join(app.getPath('userData'), 'private-moderation.json')
+      } })
       connect(relay.origin, relay.key)
     }
     const current = relay
@@ -394,7 +469,6 @@ handler('update-quit', () => { setImmediate(() => app.quit()) })
 handler('open-tiktok', async () => {
   if (tiktokFallback) await shell.openExternal(tiktokFallback)
 })
-handler('probe-tiktok', link => resolveTikTok(link))
 handler('host', host)
 handler('stop-host', () => { stopHost(); return joinPublic() })
 handler('join-public', () => {
@@ -461,21 +535,13 @@ async function broadcast(input, source, soundtrack) {
   if (!room?.connected) throw new Error('Connecte-toi à un salon avant l’envoi.')
   if (sending) throw new Error('Un envoi est déjà en cours.')
   const current = room
+  if (current.sendBlocked) throw new Error('Un admin a bloqué tes envois dans ce salon.')
   const options = normalize({ ...input, senderName: profile?.name, senderAvatar: profile?.avatar })
-  let link = typeof input?.link === 'string' ? input.link.trim() : ''
-  if (!source && !link && typeof input?.text === 'string' && /^https:\/\/\S+$/i.test(input.text.trim())) {
-    link = input.text.trim()
-    options.text = ''
-  }
-  if (source && link) throw new Error('Choisis un fichier ou un lien pour cet envoi.')
-  if (!source && !link && !options.text) throw new Error('Ajoute un texte, un fichier ou un lien.')
+  if (settings.silentSend) options.volume = 0
+  if (!source && !options.text) throw new Error('Ajoute un texte ou un fichier.')
   sending = true
   let clip
   try {
-    if (link) return await sendLink(current, mediaUrl(link).href, {
-      ...options, seconds: input.seconds === '' ? undefined : input.seconds,
-      tiktokId: input.tiktokId, tiktokDuration: input.tiktokDuration
-    })
     if (LOCAL_FORMATS[source?.type]?.[0] === 'video' && source.duration) {
       options.seconds = videoSeconds(input.seconds, source.duration)
     }
@@ -501,7 +567,48 @@ async function broadcast(input, source, soundtrack) {
     sending = false
   }
 }
-handler('broadcast', input => broadcast(input, selectedFile, selectedAudio))
+handler('broadcast', async input => {
+  const current = room
+  const result = await broadcast(input, selectedFile, selectedAudio)
+  if (room === current && /^[a-f0-9-]{36}$/.test(result?.id || '')) {
+    if (current.ownShows.size >= 24) current.ownShows.delete(current.ownShows.values().next().value)
+    current.ownShows.add(result.id)
+    if (!current.controls && settings.hideOwn) overlaySend('stop-show', result.id)
+    current.lastShow = result.id
+    clearTimeout(current.showTimer)
+    const end = result.endsAt || (result.startAt || Date.now()) + (Number(input.seconds) || 45) * 1000
+    const expires = Math.max(1000, end - current.offset - Date.now())
+    current.showTimer = setTimeout(() => {
+      if (current.lastShow !== result.id) return
+      current.lastShow = undefined
+      reportState()
+    }, Math.min(expires, 0x7fffffff))
+    reportState()
+  }
+  return result
+})
+handler('stop-show', async () => {
+  const current = room
+  if (!current?.lastShow) return
+  const id = current.lastShow
+  await sendRequest(current, '/broadcast/shows/' + id, { method: 'DELETE' })
+  if (current.lastShow === id) current.lastShow = undefined
+  overlaySend('stop-show', id)
+  reportState()
+})
+handler('admin', input => {
+  if (!room?.connected || !room.admin) throw new Error('Accès admin requis.')
+  return adminRequest(room, input)
+})
+handler('save-settings', async patch => {
+  settings = normalizeSettings({ ...settings, ...patch })
+  muted = settings.muted
+  overlaySend('overlay-settings', settings)
+  overlaySend('mute-media', muted)
+  reportState()
+  await preferences.save(settings)
+  return settings
+})
 handler('quick-list', quickMedia.list)
 handler('quick-import', async () => {
   const { canceled, filePaths } = await dialog.showOpenDialog(panel, {
@@ -510,14 +617,46 @@ handler('quick-import', async () => {
   })
   return canceled ? undefined : quickMedia.importFiles(filePaths)
 })
-handler('quick-remove', id => {
+handler('quick-remove', async id => {
   if (sending) throw new Error('Un envoi est déjà en cours.')
   if (selectedFile?.id === id) throw new Error('Retire ce clip du formulaire avant de le supprimer de la collection.')
-  return quickMedia.remove(id)
+  const items = await quickMedia.remove(id)
+  const shortcut = shortcuts.get(id)
+  if (shortcut) globalShortcut.unregister(shortcut)
+  shortcuts.delete(id)
+  return items
 })
 handler('quick-select', id => quickMedia.withSource(id, setAttachment))
-handler('mute', () => {
+function registerQuickShortcut(id, value) {
+  return globalShortcut.register(value, () => {
+    if (quitting || updateState || sending) return
+    showPanel()
+    void quickMedia.withSource(id, setAttachment).catch(error => panelSend('notice', error.message))
+  })
+}
+handler('quick-edit', async (id, input) => {
+  const shortcut = typeof input?.shortcut === 'string' ? input.shortcut.trim().toUpperCase() : ''
+  if (shortcut && !/^(?:CTRL|ALT)\+SHIFT\+[A-Z0-9]$/.test(shortcut)) {
+    throw new Error('Utilise Ctrl+Maj ou Alt+Maj suivi d’une lettre ou d’un chiffre.')
+  }
+  const previous = shortcuts.get(id)
+  const changed = shortcut !== (previous || '')
+  if (changed && shortcut && !registerQuickShortcut(id, shortcut)) throw new Error('Ce raccourci est déjà utilisé.')
+  try {
+    const items = await quickMedia.update(id, { ...input, shortcut })
+    if (changed && previous) globalShortcut.unregister(previous)
+    if (shortcut) shortcuts.set(id, shortcut)
+    else shortcuts.delete(id)
+    return items
+  } catch (error) {
+    if (changed && shortcut) globalShortcut.unregister(shortcut)
+    throw error
+  }
+})
+handler('mute', async () => {
   muted = !muted
+  settings = { ...settings, muted }
+  await preferences.save(settings)
   overlaySend('mute-media', muted)
   reportState()
 })
@@ -636,18 +775,31 @@ async function enforceUpdate() {
 }
 
 async function start() {
+  device = await localToken(path.join(app.getPath('userData'), 'room-device.key'))
+  ownerKey = await localToken(path.join(app.getPath('userData'), 'private-owner.key'))
+  if (process.env.LOCALAPPDATA && !app.commandLine.hasSwitch('user-data-dir')) {
+    publicOwnerKey = await fs.readFile(path.join(process.env.LOCALAPPDATA, 'Live-Chat', 'room-owner.key'), 'utf8')
+      .then(value => value.trim()).catch(() => undefined)
+  }
+  settings = await preferences.load()
+  muted = settings.muted
+  for (const { id, shortcut } of await quickMedia.list()) {
+    if (shortcut && /^(?:CTRL|ALT)\+SHIFT\+[A-Z0-9]$/.test(shortcut) && registerQuickShortcut(id, shortcut)) {
+      shortcuts.set(id, shortcut)
+    }
+  }
   profile = await fs.readFile(profilePath(), 'utf8').then(JSON.parse).then(normalizeProfile).catch(() => null)
-  const settings = { contextIsolation: true, sandbox: true, nodeIntegration: false }
+  const webSettings = { contextIsolation: true, sandbox: true, nodeIntegration: false }
   panel = new BrowserWindow({
     width: 1060, height: 810, minWidth: 650, minHeight: 610, show: false,
     title: 'Live-Chat', backgroundColor: '#101217', autoHideMenuBar: true,
-    webPreferences: { ...settings, preload: fileAt('preload.js') }
+    webPreferences: { ...webSettings, preload: fileAt('preload.js') }
   })
   overlay = new BrowserWindow({
     show: false, frame: false, transparent: true, resizable: false, focusable: false, hasShadow: false,
     skipTaskbar: true, fullscreenable: false, movable: false,
     webPreferences: {
-      ...settings, preload: fileAt('overlay-preload.js'), backgroundThrottling: false,
+      ...webSettings, preload: fileAt('overlay-preload.js'), backgroundThrottling: false,
       autoplayPolicy: 'no-user-gesture-required'
     }
   })
@@ -667,6 +819,8 @@ async function start() {
     panel.hide()
   })
   await Promise.all([panel.loadFile(fileAt('index.html')), overlay.loadFile(fileAt('overlay.html'))])
+  overlaySend('overlay-settings', settings)
+  overlaySend('mute-media', muted)
   panel.show()
   if (app.isPackaged) {
     void enforceUpdate()
@@ -706,6 +860,8 @@ else {
       void cleanup.finally(() => app.quit())
     }
     void discardRender(selectedFile)
+    thumbnailTask?.abort()
+    globalShortcut.unregisterAll()
     if (tray && !tray.isDestroyed()) tray.destroy()
   })
 }

@@ -3,6 +3,18 @@ const pending = new Map()
 const TIKTOK_ORIGIN = 'https://www.tiktok.com'
 let active
 let muted = false
+let preferences = {}
+
+function place(show) {
+  const { event, card } = show
+  const free = !preferences.game && Number.isFinite(event.x) && Number.isFinite(event.y)
+  stage.className = preferences.game ? 'br' : free ? 'free' : event.position
+  card.style.setProperty('--width', (preferences.game ? 15 : event.size) + '%')
+  if (free) {
+    card.style.setProperty('--x', event.x + '%')
+    card.style.setProperty('--y', event.y + '%')
+  }
+}
 
 function fitCaption(card) {
   const caption = card.querySelector('[data-caption]')
@@ -46,7 +58,7 @@ function begin(show) {
   }
   if (active) stop(active)
   active = show
-  stage.className = event.position
+  place(show)
   if (!card.isConnected) stage.append(card)
   card.hidden = false
   fitCaption(card)
@@ -213,6 +225,16 @@ function schedule(event) {
 window.shows.show(schedule)
 window.addEventListener('resize', () => { if (active) fitCaption(active.card) })
 window.shows.clear(() => pending.forEach(stop))
+window.shows.stop(id => { if (pending.has(id)) stop(pending.get(id)) })
+window.shows.settings(value => {
+  preferences = value
+  stage.style.setProperty('--hud', value.hud / 100)
+  if (value.hideOwn) for (const show of pending.values()) if (show.event.own) stop(show)
+  if (active) {
+    place(active)
+    fitCaption(active.card)
+  }
+})
 window.shows.mute(value => {
   muted = value
   for (const { media } of pending.values()) {
