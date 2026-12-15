@@ -124,7 +124,9 @@ Avec Node.js 24, exécuter `npm ci`, puis `npm start`. Placer la version Windows
 
 Pour passer d’une version antérieure à la 1.4.1, quitter complètement l’application depuis son icône près de l’horloge, puis extraire le nouveau ZIP et lancer son exécutable. Le salon public exige une version à jour dès qu’une Release compatible avec l’installation automatique est publiée. L’ancien exécutable d’une version qui gère déjà l’installation automatique ouvre aussi la dernière version qu’il a installée sur ce PC.
 
-1. Pour une version suivante, augmenter le numéro avec `npm version patch --no-git-tag-version`.
-2. Exécuter `npm run package:win`. Le script crée le ZIP d’installation et le ZIP portable dans le dossier de la version, par exemple `dist/v1.4.2`.
-3. Envoyer les modifications du projet sur GitHub. Créer une [Release GitHub](https://github.com/Chilyan8/Live-Chat/releases/new) dont le tag correspond à la version du paquet, par exemple `v1.3.0`.
-4. Joindre `Live-Chat-Installation-Windows-x64.zip` pour l’installation manuelle et `Live-Chat-Windows-x64.zip` pour la version portable et les mises à jour automatiques, puis publier la Release stable. Conserver ces noms à chaque publication. [Guide des Releases GitHub](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
+1. Enregistrer les changements dans un commit Git sur `main`.
+2. Exécuter `npm version patch` pour augmenter la version et créer son commit et son tag. Par exemple, la version `1.8.4` devient `1.8.5` avec le tag `v1.8.5`.
+3. Envoyer le commit et son tag ensemble, par exemple avec `git push --atomic origin main v1.8.5`.
+4. Suivre le workflow **Release Windows** dans [GitHub Actions](https://github.com/Chilyan8/Live-Chat/actions). Il lance les tests, compile les deux ZIP et publie la release après avoir vérifié les fichiers. Live-Chat récupère la nouvelle version au prochain lancement.
+
+Dans **Release Windows**, **Run workflow** permet aussi de vérifier la compilation à partir d’une branche. La publication se déclenche au push d’un tag stable correspondant à la version de `package.json`.

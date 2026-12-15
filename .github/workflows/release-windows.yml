@@ -1,0 +1,81 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.event_name == 'push' && 'live-chat-windows-release' || github.run_id }}
+  queue: max
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Vérifier la version
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($version -cnotmatch '^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$') {
+            throw 'Le numéro de version doit suivre le format majeur.mineur.correctif.'
+          }
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Le tag $env:GITHUB_REF_NAME doit correspondre à v$version dans package.json."
+          }
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Lancer les tests
+        run: npm test
+
+      - name: Préparer Cloudflared
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $binary = 'vendor/cloudflared.exe'
+          $url = 'https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-windows-amd64.exe'
+          $sha256 = 'd0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba'
+          New-Item -ItemType Directory -Path vendor -Force | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile $binary -MaximumRetryCount 3
+          if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash -ne $sha256) {
+            throw 'L’empreinte de Cloudflared ne correspond pas à la version attendue.'
+          }
+
+      - name: Fabriquer les deux ZIP Windows
+        run: npm run package:win
+
+      - name: Vérifier les archives Windows
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $installer = tar.exe -tf "dist/v$version/Live-Chat-Installation-Windows-x64.zip"
+          if ($LASTEXITCODE -ne 0 -or $installer -cnotcontains 'Installer-Live-Chat.exe') {
+            throw 'Le ZIP d’installation doit contenir Installer-Live-Chat.exe.'
+          }
+          $update = tar.exe -tf "dist/v$version/Live-Chat-Windows-x64.zip"
+          if ($LASTEXITCODE -ne 0 -or $update -cnotcontains 'Live-Chat-win32-x64/Live-Chat.exe') {
+            throw 'Le ZIP de mise à jour doit contenir Live-Chat.exe.'
+          }
+
+      - name: Publier la release GitHub
+        if: github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/publish-windows-release.ps1
