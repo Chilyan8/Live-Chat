@@ -67,9 +67,10 @@ function setAttachment(source) {
   void discardRender(selectedFile)
   selectedFile = source
   selectedAudio = null
+  const kind = LOCAL_FORMATS[source?.type]?.[0]
   const attachment = source && {
-    name: path.basename(source.file), size: source.size, kind: LOCAL_FORMATS[source.type][0],
-    ...(source.duration && { seconds: videoSeconds(undefined, source.duration) })
+    name: source.name || path.basename(source.file), size: source.size, kind,
+    ...(kind === 'video' && source.duration && { seconds: videoSeconds(undefined, source.duration) })
   }
   panelSend('attachment', attachment)
   return attachment
@@ -475,7 +476,9 @@ async function broadcast(input, source, soundtrack) {
       ...options, seconds: input.seconds === '' ? undefined : input.seconds,
       tiktokId: input.tiktokId, tiktokDuration: input.tiktokDuration
     })
-    if (source?.duration) options.seconds = videoSeconds(input.seconds, source.duration)
+    if (LOCAL_FORMATS[source?.type]?.[0] === 'video' && source.duration) {
+      options.seconds = videoSeconds(input.seconds, source.duration)
+    }
     if (source?.type === QUICKTIME) {
       const { signal } = current.abort
       panelSend('movie-progress', 0)
@@ -509,12 +512,10 @@ handler('quick-import', async () => {
 })
 handler('quick-remove', id => {
   if (sending) throw new Error('Un envoi est déjà en cours.')
+  if (selectedFile?.id === id) throw new Error('Retire ce clip du formulaire avant de le supprimer de la collection.')
   return quickMedia.remove(id)
 })
-handler('quick-send', (id, settings) => quickMedia.withSource(id, source => broadcast({
-  position: settings?.position, size: settings?.size, volume: settings?.volume,
-  seconds: source.kind === 'audio' && source.duration ? Math.ceil(source.duration) : undefined
-}, source)))
+handler('quick-select', id => quickMedia.withSource(id, setAttachment))
 handler('mute', () => {
   muted = !muted
   overlaySend('mute-media', muted)

@@ -74,7 +74,7 @@ function refresh(next = state) {
   for (const id of ['remove', 'soundtrack-add', 'soundtrack-remove']) $(id).disabled = sending
   refreshRoster()
   for (const button of $('quick-list').querySelectorAll('button')) {
-    button.disabled = sending || quickEditing || (button.classList.contains('quick-send') && !state.connected)
+    button.disabled = sending || quickEditing
   }
   $('quick-import').disabled = sending || quickEditing
 }
@@ -132,24 +132,27 @@ function showQuickItems(items) {
   $('quick-empty').hidden = items.length > 0
   $('quick-list').replaceChildren(...items.map(item => {
     const row = document.createElement('li')
-    const send = document.createElement('button')
-    send.type = 'button'
-    send.className = 'quiet quick-send'
-    send.title = 'Envoyer ' + item.name
+    const select = document.createElement('button')
+    select.type = 'button'
+    select.className = 'quiet quick-select'
+    select.title = 'Préparer ' + item.name
     const name = document.createElement('span')
     name.textContent = item.name
     const kind = document.createElement('small')
-    kind.textContent = item.kind === 'video' ? 'Vidéo ↗' : 'Son ↗'
-    send.append(name, kind)
-    send.onclick = async () => {
+    kind.textContent = item.kind === 'video' ? 'Vidéo · Préparer' : 'Son · Préparer'
+    select.append(name, kind)
+    select.onclick = async () => {
       if (sending || quickEditing) return
-      sending = true
+      quickEditing = true
       refresh()
-      notice('Envoi de ' + item.name + '…')
-      const result = await call('quick-send', item.id, { position, size: $('size').value, volume: $('volume').value })
-      if (result) notice('Clip ajouté à la file du salon.')
-      sending = false
+      const result = await call('quick-select', item.id)
+      quickEditing = false
       refresh()
+      if (result?.value) {
+        notice('Clip ajouté au formulaire.')
+        $('compose-title').scrollIntoView({ block: 'nearest' })
+        $('caption-text').focus({ preventScroll: true })
+      }
     }
     const remove = document.createElement('button')
     remove.type = 'button'
@@ -165,7 +168,7 @@ function showQuickItems(items) {
       if (result?.value) showQuickItems(result.value)
       else refresh()
     }
-    row.append(send, remove)
+    row.append(select, remove)
     return row
   }))
   refresh()

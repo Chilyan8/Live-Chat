@@ -36,9 +36,9 @@ i { width: 7px; height: 7px; border-radius: 50%; display: block; background: #85
 .quick-media { border-top: 1px solid var(--line); margin-top: 17px; padding-top: 14px; }
 #quick-list { display: grid; gap: 6px; max-height: 225px; overflow: auto; }
 #quick-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
-.quick-send { display: flex; justify-content: space-between; align-items: center; gap: 6px; text-align: left; min-width: 0; }
-.quick-send span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.quick-send small { color: var(--muted); flex: none; }
+.quick-select { display: flex; justify-content: space-between; align-items: center; gap: 6px; text-align: left; min-width: 0; }
+.quick-select span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-select small { color: var(--muted); flex: none; }
 .columns { display: grid; grid-template-columns: minmax(225px, .75fr) minmax(315px, 1.45fr); gap: 16px; align-items: start; }
 .card { background: var(--card); padding: clamp(16px, 2.4vw, 26px); border: 1px solid var(--line); border-radius: 18px; }
 h2 { font-size: 1.38rem; margin-bottom: 15px; letter-spacing: -.03em; }
