@@ -63,7 +63,7 @@ function openTunnel(origin, identity) {
   const child = spawn('ssh.exe', [
     '-4', '-F', 'none', '-T', '-p', '443', '-i', identity,
     '-o', 'BatchMode=yes', '-o', 'IdentityAgent=none', '-o', 'IdentitiesOnly=yes',
-    '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=scripts/pinggy.hosts',
+    '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=src/pinggy.hosts',
     '-o', 'ExitOnForwardFailure=yes', '-o', 'ConnectTimeout=15',
     '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
     '-R', '80:127.0.0.1:' + port, 'livechat@free.pinggy.io'

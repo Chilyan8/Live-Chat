@@ -7,6 +7,7 @@ function normalizeSettings(input) {
   const scale = Number(input?.hud)
   return {
     theme: themes.includes(input?.theme) ? input.theme : 'glass',
+    motion: ['system', 'reduced'].includes(input?.motion) ? input.motion : 'full',
     wallpaper: wallpaperId(input?.wallpaper),
     hud: Number.isFinite(scale) ? Math.min(140, Math.max(70, Math.round(scale))) : 100,
     game: input?.game === true,

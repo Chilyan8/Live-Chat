@@ -21,8 +21,8 @@ const [application] = await packager({
   out: output,
   asar: true,
   overwrite: true,
-  ignore: /^\/(?:dist|test|vendor|scripts)(?:\/|$)/,
-  extraResource: [join(root, 'vendor', 'cloudflared.exe'), ffmpeg, ffmpeg + '.LICENSE', ffmpeg + '.README']
+  ignore: /^\/(?:dist|test|vendor|scripts|src\/visuals\/animated)(?:\/|$)/,
+  extraResource: [join(root, 'src/visuals/animated'), join(root, 'vendor', 'cloudflared.exe'), ffmpeg, ffmpeg + '.LICENSE', ffmpeg + '.README']
 })
 await copyFile(join(root, 'README.md'), join(application, 'LISEZ-MOI.md'))
 const archive = join(dirname(application), WINDOWS_ASSET)

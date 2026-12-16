@@ -2,7 +2,7 @@ const { app, BrowserWindow, dialog, ipcMain, clipboard, screen, shell, nativeIma
 const path = require('node:path')
 const fs = require('node:fs/promises')
 const { spawn } = require('node:child_process')
-const { Resolver } = require('node:dns/promises')
+const { privateTunnel } = require('./private-tunnel')
 const { pathToFileURL } = require('node:url')
 const { WebSocket } = require('ws')
 const { address, AVATAR_MAX_LENGTH, PUBLIC_ROOM_FILE_LIMIT, normalize, normalizeProfile, POSITIONS, videoSeconds } = require('./protocol')
@@ -21,7 +21,6 @@ const { createQuickMedia } = require('./quick-media')
 const { localToken } = require('./room-access')
 const { desktopSettings, normalizeSettings } = require('./desktop-settings')
 const { WALLPAPER_SCHEME, createWallpapers } = require('./wallpapers')
-const tunnelDns = new Resolver({ timeout: 1500, tries: 1 })
 
 protocol.registerSchemesAsPrivileged([{ scheme: WALLPAPER_SCHEME, privileges: { standard: true, secure: true, stream: true } }])
 
@@ -333,25 +332,35 @@ function joinPublic() {
   return state()
 }
 
-function launchTunnel(origin) {
+async function launchTunnel(current, usePinggy) {
+  const origin = current.origin
   const binary = app.isPackaged
     ? path.join(process.resourcesPath, 'cloudflared.exe')
     : path.join(app.getAppPath(), 'vendor', 'cloudflared.exe')
+  const child = usePinggy ? await privateTunnel(origin) : spawn(binary, ['tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', origin], {
+    windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
+  })
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, ['tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', origin], {
-      windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
+    child.once('error', () => {
+      clearTimeout(timeout)
+      reject(new Error('Le partage Internet n’a pas pu démarrer.'))
     })
+    const timeout = setTimeout(() => {
+      child.kill()
+      reject(new Error('Le partage Internet ne répond pas.'))
+    }, 30_000)
+    if (relay !== current || quitting) {
+      clearTimeout(timeout)
+      child.kill()
+      return reject(new Error('Salon fermé.'))
+    }
     tunnel = child
     let output = ''
     let ready = false
-    const timeout = setTimeout(() => {
-      child.kill()
-      reject(new Error('Le tunnel Internet n’a pas démarré. Vérifie la connexion et réessaie.'))
-    }, 25_000)
     const scan = chunk => {
       if (ready) return
       output = (output + chunk.toString()).slice(-8192)
-      const found = output.match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com\b/)
+      const found = usePinggy ? output.match(/https:\/\/[a-z0-9-]+\.run\.pinggy-free\.link\b/) : output.match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com\b/)
       if (!found) return
       ready = true
       clearTimeout(timeout)
@@ -359,10 +368,6 @@ function launchTunnel(origin) {
     }
     child.stdout.on('data', scan)
     child.stderr.on('data', scan)
-    child.on('error', () => {
-      clearTimeout(timeout)
-      reject(new Error('Impossible de lancer cloudflared.exe.'))
-    })
     child.on('exit', () => {
       clearTimeout(timeout)
       reject(new Error('Le tunnel Internet s’est fermé.'))
@@ -375,15 +380,13 @@ function launchTunnel(origin) {
   })
 }
 
-async function openPublicAddress(current) {
-  const origin = await launchTunnel(current.origin)
+async function openPublicAddress(current, usePinggy) {
+  const origin = await launchTunnel(current, usePinggy)
   const child = tunnel
   const deadline = Date.now() + 32_000
   while (Date.now() < deadline && relay === current && tunnel === child && child) {
     try {
-      // Avoid caching a negative lookup in Windows while Cloudflare publishes the new name.
-      await tunnelDns.resolve4(new URL(origin).hostname)
-      const check = await fetch(origin + '/health', { signal: AbortSignal.timeout(2000) })
+      const check = await fetch(origin + '/health', { signal: AbortSignal.timeout(6000) })
       if (check.ok && (await check.json()).ok && relay === current && tunnel === child) return origin
     } catch {}
     await new Promise(resolve => setTimeout(resolve, 750))
@@ -404,7 +407,7 @@ async function host() {
     const current = relay
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        publicAddress = await openPublicAddress(current)
+        publicAddress = await openPublicAddress(current, attempt === 0)
         reportState()
         return state()
       } catch {

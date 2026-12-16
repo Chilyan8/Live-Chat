@@ -50,17 +50,52 @@ function notice(text, error = false) {
   $('notice').dataset.error = error
 }
 
+function motionReduced() {
+  const mode = state.settings?.motion
+  return mode === 'reduced' || (mode === 'system' && reducedMotion.matches)
+}
+
+function applyMotion() {
+  document.documentElement.dataset.motion = motionReduced() ? 'reduced' : 'full'
+  playWallpaper()
+}
+
+const useHD = new Set()
+let playbackSample
+
+function fallbackWallpaper() {
+  const video = $('animated-wallpaper')
+  const wallpaper = state.wallpaper
+  if (!wallpaper?.hdUrl || video.getAttribute('src') !== wallpaper.url) return false
+  useHD.add(wallpaper.selected)
+  const time = video.currentTime
+  video.src = wallpaper.hdUrl
+  if (time > 0) video.currentTime = time
+  playWallpaper()
+  return true
+}
+
 function playWallpaper() {
   const video = $('animated-wallpaper')
-  if (video.hidden || !wallpaperVisible || wallpaperCovered || document.hidden || reducedMotion.matches) video.pause()
-  else if (video.paused) void video.play().catch(() => {})
+  if (video.hidden || !wallpaperVisible || wallpaperCovered || document.hidden || motionReduced()) video.pause()
+  else if (video.paused) {
+    video.muted = true
+    void video.play().catch(error => {
+      if (error.name !== 'AbortError' && !fallbackWallpaper()) {
+        $('wallpaper-status').textContent = 'Lecture impossible. Essaie un autre fond.'
+      }
+    })
+  }
 }
 
 function refreshWallpaper(theme) {
   const anime = theme === 'anime'
   $('wallpaper-settings').hidden = !anime
   const video = $('animated-wallpaper')
-  const source = anime && !state.update ? state.wallpaper?.url ?? null : null
+  const wallpaper = state.wallpaper
+  const source = anime && !state.update && wallpaper
+    ? useHD.has(wallpaper.selected) && wallpaper.hdUrl || wallpaper.url
+    : null
   if (source !== video.getAttribute('src')) {
     if (source) video.src = source
     else {
@@ -92,6 +127,8 @@ function refresh(next = state) {
   const theme = preferences.theme || 'glass'
   document.documentElement.dataset.theme = theme
   $('theme').value = theme
+  $('motion').value = preferences.motion || 'full'
+  document.documentElement.dataset.motion = motionReduced() ? 'reduced' : 'full'
   refreshWallpaper(theme)
   $('hud').value = preferences.hud || 100
   $('hud-size').value = $('hud').value + ' %'
@@ -212,7 +249,7 @@ function showQuickFolders() {
 }
 
 function animateClipSelection(source, title) {
-  if (reducedMotion.matches || page !== 'chat') return
+  if (motionReduced() || page !== 'chat') return
   const from = source.getBoundingClientRect()
   const to = $('virtual-screen').getBoundingClientRect()
   if (!from.width || !to.width || from.bottom <= 0 || from.top >= innerHeight ||
@@ -386,11 +423,27 @@ for (const id of pages) $('open-' + id).onclick = async () => {
   if (id === 'admin') await loadAdmin()
 }
 
-for (const [id, key] of [['theme', 'theme'], ['wallpaper-choice', 'wallpaper'], ['hud', 'hud'], ['game-mode', 'game'], ['hide-own', 'hideOwn'], ['silent-send', 'silentSend']]) {
+for (const [id, key] of [['theme', 'theme'], ['motion', 'motion'], ['wallpaper-choice', 'wallpaper'], ['hud', 'hud'], ['game-mode', 'game'], ['hide-own', 'hideOwn'], ['silent-send', 'silentSend']]) {
   $(id).onchange = () => call('save-settings', { [key]: $(id).type === 'checkbox' ? $(id).checked : $(id).value })
 }
 document.addEventListener('visibilitychange', playWallpaper)
-reducedMotion.addEventListener('change', playWallpaper)
+reducedMotion.addEventListener('change', applyMotion)
+// Compare successive samples, excluding pauses, seeks and background throttling.
+const background = $('animated-wallpaper')
+for (const event of ['playing', 'pause', 'seeking', 'emptied']) {
+  background.addEventListener(event, () => { playbackSample = null })
+}
+background.addEventListener('timeupdate', () => {
+  if (background.paused || background.seeking || background.hidden || document.hidden ||
+      !state.wallpaper?.hdUrl || background.getAttribute('src') !== state.wallpaper.url) return
+  const previous = playbackSample
+  const current = background.getVideoPlaybackQuality()
+  if (!previous) { playbackSample = current; return }
+  if (current.creationTime - previous.creationTime < 3000) return
+  playbackSample = current
+  const frames = current.totalVideoFrames - previous.totalVideoFrames
+  if (frames > 0 && current.droppedVideoFrames - previous.droppedVideoFrames > frames * 0.15) fallbackWallpaper()
+})
 $('wallpaper-choice').addEventListener('change', () => { $('wallpaper-status').textContent = '' })
 $('wallpaper-import').onclick = async () => {
   const button = $('wallpaper-import')
@@ -402,7 +455,7 @@ $('wallpaper-import').onclick = async () => {
   } finally { button.disabled = false }
 }
 $('animated-wallpaper').onerror = () => {
-  if ($('animated-wallpaper').getAttribute('src')) $('wallpaper-status').textContent = 'Le fond vidéo ne peut pas être lu.'
+  if ($('animated-wallpaper').getAttribute('src') && !fallbackWallpaper()) $('wallpaper-status').textContent = 'Le fond vidéo ne peut pas être lu.'
 }
 $('hud').oninput = () => { $('hud-size').value = $('hud').value + ' %' }
 $('stop-show').onclick = async () => {
@@ -702,7 +755,7 @@ $('compose').onsubmit = async event => {
   })
   if (result) {
     notice('Message ajouté à la file du salon.')
-    if (!reducedMotion.matches && page === 'chat') {
+    if (!motionReduced() && page === 'chat') {
       $('send').animate([
         { transform: 'scale(.985)', filter: 'brightness(1.18)' },
         { transform: 'scale(1)', filter: 'brightness(1)' }

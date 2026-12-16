@@ -5,11 +5,15 @@ const { makeWallpaper } = require('./video-render')
 
 const WALLPAPER_SCHEME = 'live-chat-wallpaper'
 const presets = new Map([
-  ['metro', 'Métropole suspendue'],
-  ['encre', 'Encre noire'],
-  ['chevalier', 'Chevalier doré'],
-  ['argent', 'Silhouette argentée']
+  ['itachi', 'Itachi ANBU · Pleine lune'],
+  ['misa', 'Misa Amane · Death Note'],
+  ['shinigami', 'Shinigami · Clair de lune'],
+  ['unohana', 'Unohana · Bankai'],
+  ['falling', 'Spider-Verse · Chute néon']
 ])
+const presetDirectory = process.resourcesPath && !process.defaultApp
+  ? path.join(process.resourcesPath, 'animated')
+  : path.join(__dirname, 'visuals', 'animated')
 const defaultWallpaper = presets.keys().next().value
 const wallpaperId = value => presets.has(value) || value === 'custom' ? value : defaultWallpaper
 const customId = /^custom-[a-f0-9-]{36}$/
@@ -41,12 +45,13 @@ function createWallpapers(userData) {
     return {
       choices: [...presets, ...(custom ? [['custom', custom.name]] : [])],
       selected,
+      hdUrl: presets.has(selected) ? WALLPAPER_SCHEME + '://media/' + selected + '-hd' : null,
       url: WALLPAPER_SCHEME + '://media/' + mediaId
     }
   }
 
   function fileFor(id) {
-    if (presets.has(id)) return path.join(__dirname, 'visuals', 'animated', id + '.mp4')
+    if (presets.has(id.replace(/-hd$/, ''))) return path.join(presetDirectory, id + '.mp4')
     if (custom?.id === id) return customFile(id)
   }
 
